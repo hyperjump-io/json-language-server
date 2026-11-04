@@ -1543,7 +1543,6 @@ _hyperjump-json-language-server_`
       });
     }
   });
-
 });
 
 describe("Hover for clients that don't support markdown", () => {
