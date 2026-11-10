@@ -402,6 +402,13 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     return toAnnotations(this.completions[instanceLocation]?.().getMemberAnnotations() ?? []);
   }
 
+  // All the annotations that describe a value completion at a location, both
+  // the location's descriptive annotations and the ones that apply because of
+  // the value
+  getCompletionAnnotations(pointer: string, value: string): Annotation[] {
+    return toAnnotations(this.completions[pointer]?.().getAnnotations(value) ?? []);
+  }
+
   private getAnnotationsOfKind(instanceLocation: string, ...kinds: RecordedAnnotation["kind"][]): AnnotationRecord[] {
     const annotations: AnnotationRecord[] = [];
     for (const recorded of this.annotations[instanceLocation]) {
