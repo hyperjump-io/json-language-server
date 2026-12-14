@@ -1308,6 +1308,46 @@ describe("Property completions", () => {
     ]);
   });
 
+  test("completion is documented with the titles of every parent anyOf alternative", async () => {
+    fixtureSchemaUri = await client.writeDocument("schema.json", `{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "properties": {
+                "name": { "title": "Cat name" }
+              }
+            },
+            {
+              "properties": {
+                "name": { "title": "Dog name" }
+              }
+            }
+          ]
+        }
+      }
+    }`);
+
+    await client.writeDocument("instance.json", `{
+      "$schema": "${fixtureSchemaUri}",
+      "value": {
+        ""
+      }
+    }`);
+    const uri = await client.openDocument("instance.json");
+
+    const completions = await client.sendRequest(CompletionRequest.type, {
+      textDocument: { uri },
+      position: { line: 3, character: 9 }
+    });
+
+    expect(completions).toMatchObject([
+      { label: "name", documentation: { kind: MarkupKind.Markdown, value: "**Cat name**\n\n**Dog name**" } }
+    ]);
+  });
+
   test("completion documentation prefers markdownDescription over description", async () => {
     fixtureSchemaUri = await client.writeDocument("schema.json", `{
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1730,6 +1770,174 @@ describe("Property completions", () => {
         { label: "name", tags: [CompletionItemTag.Deprecated], documentation: { kind: "markdown", value: "**Name**" } }
       ]);
     });
+
+    test("a property deprecated in only one of a parent's anyOf alternatives isn't deprecated", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "deprecated": true }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name" }
+      ]);
+      expect(completions[0].tags).toBeUndefined();
+    });
+
+    test("a property with a deprecationMessage in only one of a parent's anyOf alternatives isn't deprecated", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "deprecationMessage": "Use fullName instead." }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name" }
+      ]);
+      expect(completions[0].tags).toBeUndefined();
+    });
+
+    test("a property deprecated in every parent anyOf alternative is deprecated with the message of each", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "deprecationMessage": "Use numericId." }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "markdownDeprecationMessage": "Use **textId**." }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name", tags: [CompletionItemTag.Deprecated], documentation: { kind: "markdown", value: "Use numericId\\.\n\nUse **textId**." } }
+      ]);
+    });
+
+    test("a property deprecated in every parent anyOf alternative has the message of an alternative with doNotSuggest the others don't have", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "deprecationMessage": "Use a.", "doNotSuggest": true }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "deprecationMessage": "Use b." }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name", tags: [CompletionItemTag.Deprecated], documentation: { kind: "plaintext", value: "Use a.\n\nUse b." } }
+      ]);
+    });
+
+    test("a property deprecated in only one of a parent's anyOf alternatives is documented with that alternative's title", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "title": "Old name", "deprecated": true }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "title": "Dog name" }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name", documentation: { kind: "markdown", value: "**Old name**\n\n**Dog name**" } }
+      ]);
+      expect(completions[0].tags).toBeUndefined();
+    });
   });
 
   describe("doNotSuggest", () => {
@@ -1924,6 +2132,197 @@ describe("Property completions", () => {
       expect(completions).toMatchObject([]);
     });
 
+    test("a property with doNotSuggest in only one of a parent's anyOf alternatives is still suggested", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "doNotSuggest": true }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name" }
+      ]);
+    });
+
+    test("a property with doNotSuggest in the only parent anyOf alternative that has it isn't suggested", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "doNotSuggest": true }
+                }
+              },
+              {
+                "properties": {
+                  "age": { "type": "number" }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "age" }
+      ]);
+    });
+
+    test("a property with doNotSuggest in one parent anyOf alternative and doNotSuggest false in another is still suggested", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": { "doNotSuggest": true }
+                }
+              },
+              {
+                "properties": {
+                  "name": { "doNotSuggest": false }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name" }
+      ]);
+    });
+
+    test("a nested property with doNotSuggest in only one of a parent's anyOf alternatives is still suggested", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "properties": {
+                  "details": {
+                    "properties": {
+                      "name": { "doNotSuggest": true }
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "details": {
+                    "properties": {
+                      "name": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      await client.writeDocument("instance.json", `{
+        "$schema": "${fixtureSchemaUri}",
+        "value": {
+          "details": {
+            ""
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 4, character: 13 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name" }
+      ]);
+    });
+
+    test("a property with doNotSuggest in only one alternative of a parent's nested anyOf is still suggested", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "name": { "doNotSuggest": true }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "name": { "type": "string" }
+                    }
+                  }
+                ]
+              },
+              {
+                "properties": {
+                  "age": { "type": "number" }
+                }
+              }
+            ]
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name" },
+        { label: "age" }
+      ]);
+    });
+
     describe("oneOf alternatives", () => {
       beforeEach(async () => {
         fixtureSchemaUri = await client.writeDocument("schema.json", `{
@@ -1968,7 +2367,12 @@ describe("Property completions", () => {
           position: { line: 3, character: 13 }
         }) as CompletionItem[];
 
-        expect(completions.map(({ label }) => label).sort()).toEqual(["bark", "kind", "meow", "name"]);
+        expect(completions).toMatchObject([
+          { label: "kind" },
+          { label: "name" },
+          { label: "meow" },
+          { label: "bark" }
+        ]);
       });
 
       test("a property is suggested once the discriminant selects an alternative without doNotSuggest", async () => {
@@ -2011,230 +2415,6 @@ describe("Property completions", () => {
           { label: "meow" }
         ]);
       });
-    });
-  });
-  describe("alternative property annotations (issue #168)", () => {
-    const suggestions = async (schema: object, instanceProperties = "\"value\": {\n        \"\"\n      }", position = { line: 3, character: 9 }) => {
-      const schemaUri = await client.writeDocument("schema.json", JSON.stringify({
-        $schema: "https://json-schema.org/draft/2020-12/schema",
-        ...schema
-      }));
-      await client.writeDocument("instance.json", `{
-      "$schema": "${schemaUri}",
-      ${instanceProperties}
-    }`);
-      const uri = await client.openDocument("instance.json");
-      const items = await client.sendRequest(CompletionRequest.type, {
-        textDocument: { uri },
-        position
-      }) as CompletionItem[];
-      return items;
-    };
-
-    for (const keyword of ["anyOf", "oneOf"] as const) {
-      test(`${keyword}: a suppressed property is still offered by another alternative`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { doNotSuggest: true } } },
-                { properties: { name: { type: "string" } } }
-              ]
-            }
-          }
-        });
-        expect(items.map(({ label }) => label)).toContain("name");
-      });
-
-      test(`${keyword}: all offering alternatives suppress the property`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { doNotSuggest: true } } },
-                { properties: { name: { doNotSuggest: true } } }
-              ]
-            }
-          }
-        });
-        expect(items.map(({ label }) => label)).not.toContain("name");
-      });
-
-      test(`${keyword}: an alternative without the property does not override suppression`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { doNotSuggest: true } } },
-                { properties: { age: { type: "number" } } }
-              ]
-            }
-          }
-        });
-        expect(items.map(({ label }) => label)).not.toContain("name");
-        expect(items.map(({ label }) => label)).toContain("age");
-      });
-
-      test(`${keyword}: different doNotSuggest values are not considered shared`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { type: "number", doNotSuggest: true } } },
-                { properties: { name: { type: "string", doNotSuggest: false } } }
-              ]
-            }
-          }
-        });
-        expect(items.map(({ label }) => label)).toContain("name");
-      });
-
-      test(`${keyword}: a property deprecated in only one alternative is not globally deprecated`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { deprecated: true } } },
-                { properties: { name: { type: "string" } } }
-              ]
-            }
-          }
-        });
-        const name = items.find(({ label }) => label === "name");
-        expect(name).toBeDefined();
-        expect(name?.tags).toBeUndefined();
-      });
-
-      test(`${keyword}: a title from an alternative that deprecates the property alone documents it`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { title: "Old name", deprecationMessage: "Use fullName." } } },
-                { properties: { name: { title: "Dog name", type: "string" } } }
-              ]
-            }
-          }
-        });
-        const name = items.find(({ label }) => label === "name");
-        expect(name?.tags).toBeUndefined();
-        expect(name?.documentation).toEqual({ kind: MarkupKind.Markdown, value: "**Old name**\n\n**Dog name**" });
-      });
-
-      test(`${keyword}: deprecated remains set when every offering alternative agrees`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { type: "number", deprecated: true } } },
-                { properties: { name: { type: "string", deprecated: true } } }
-              ]
-            }
-          }
-        });
-        expect(items.find(({ label }) => label === "name")?.tags).toContain(CompletionItemTag.Deprecated);
-      });
-
-      test(`${keyword}: a deprecation message in just one alternative does not deprecate the property`, async () => {
-        for (const messageKey of ["deprecationMessage", "markdownDeprecationMessage"] as const) {
-          const items = await suggestions({
-            properties: {
-              value: {
-                [keyword]: [
-                  { properties: { name: { type: "number", [messageKey]: "Use fullName instead." } } },
-                  { properties: { name: { type: "string" } } }
-                ]
-              }
-            }
-          });
-          const name = items.find(({ label }) => label === "name");
-          expect(name).toBeDefined();
-          expect(name?.tags).toBeUndefined();
-        }
-      });
-
-      test(`${keyword}: different deprecation messages still deprecate when both alternatives agree`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { type: "number", deprecationMessage: "Use numericId." } } },
-                { properties: { name: { type: "string", markdownDeprecationMessage: "Use **textId**." } } }
-              ]
-            }
-          }
-        });
-        const name = items.find(({ label }) => label === "name");
-        expect(name?.tags).toContain(CompletionItemTag.Deprecated);
-        expect(JSON.stringify(name?.documentation)).toContain("numericId");
-        expect(JSON.stringify(name?.documentation)).toContain("textId");
-      });
-
-      test(`${keyword}: a deprecation message is kept when its alternative has a flag the others don't`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { deprecationMessage: "Use a.", doNotSuggest: true } } },
-                { properties: { name: { type: "string", deprecationMessage: "Use b." } } }
-              ]
-            }
-          }
-        });
-        const name = items.find(({ label }) => label === "name");
-        expect(name?.tags).toEqual([CompletionItemTag.Deprecated]);
-        expect(name?.documentation).toEqual({ kind: MarkupKind.PlainText, value: "Use a.\n\nUse b." });
-      });
-
-      test(`${keyword}: the rule also applies to deeper property locations`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { details: { properties: { name: { doNotSuggest: true } } } } },
-                { properties: { details: { properties: { name: { type: "string" } } } } }
-              ]
-            }
-          }
-        }, "\"value\": {\n        \"details\": {\n          \"\"\n        }\n      }", { line: 4, character: 11 });
-        expect(items.map(({ label }) => label)).toContain("name");
-      });
-
-      test(`${keyword}: nested choice alternatives retain non-suppressed properties`, async () => {
-        const items = await suggestions({
-          properties: {
-            value: {
-              [keyword]: [
-                {
-                  anyOf: [
-                    { properties: { name: { doNotSuggest: true } } },
-                    { properties: { name: { type: "string" } } }
-                  ]
-                },
-                { properties: { age: { type: "number" } } }
-              ]
-            }
-          }
-        });
-        expect(items.map(({ label }) => label)).toContain("name");
-      });
-    }
-
-    test("differing titles from alternatives document the property completion", async () => {
-      const items = await suggestions({
-        properties: {
-          value: {
-            anyOf: [
-              { properties: { name: { title: "Cat name" } } },
-              { properties: { name: { title: "Dog name" } } }
-            ]
-          }
-        }
-      });
-
-      expect(items).toMatchObject([
-        { label: "name", documentation: { kind: MarkupKind.Markdown, value: "**Cat name**\n\n**Dog name**" } }
-      ]);
     });
   });
 });

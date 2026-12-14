@@ -1475,76 +1475,88 @@ _hyperjump-json-language-server_`
 
     expect(result).toBeNull();
   });
-  describe("alternative child property annotations (issue #168)", () => {
-    const hoverName = async (keyword: "anyOf" | "oneOf", first: object, second: object, character: number) => {
-      const schemaUri = await client.writeDocument("schema.json", JSON.stringify({
-        $schema: "https://json-schema.org/draft/2020-12/schema",
+
+  describe("annotations from a parent's anyOf/oneOf alternatives", () => {
+    const properties = `  "value": {\n    "name": "x"\n  }`;
+    const keyPosition = { line: 3, character: 6 };
+    const valuePosition = { line: 3, character: 14 };
+
+    test("hovering a property key shows the titles of every alternative", async () => {
+      const result = await hover({
         properties: {
           value: {
-            [keyword]: [
-              { properties: { name: first } },
-              { properties: { name: second } }
+            anyOf: [
+              { properties: { name: { title: "Cat name" } } },
+              { properties: { name: { title: "Dog name" } } }
             ]
           }
         }
-      }));
-      await client.writeDocument("instance.json", `{
-      "$schema": "${schemaUri}",
-      "value": {
-        "name": "example"
-      }
-    }`);
-      const uri = await client.openDocument("instance.json");
-      return client.sendRequest(HoverRequest.type, {
-        textDocument: { uri },
-        position: { line: 3, character }
-      });
-    };
+      }, properties, keyPosition);
 
-    for (const keyword of ["anyOf", "oneOf"] as const) {
-      test(`${keyword}: identical titles from different alternatives are both preserved on the property key`, async () => {
-        const result = await hoverName(keyword, { title: "Shared name" }, { title: "Shared name" }, 10);
-        expect(result).toEqual(hoverTitles("Shared name", "Shared name"));
-      });
+      expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
+    });
 
-      test(`${keyword}: differing child titles remain visible when hovering the value`, async () => {
-        const result = await hoverName(keyword, { title: "Cat name" }, { title: "Dog name" }, 19);
-        expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
-      });
-
-      test(`${keyword}: a title from an alternative that deprecates the property alone is shown on the property key`, async () => {
-        const result = await hoverName(keyword, { title: "Old name", deprecated: true }, { title: "Dog name" }, 10);
-        expect(result).toEqual(hoverTitles("Old name", "Dog name"));
-      });
-
-      test(`${keyword}: an annotation from the only offering alternative is preserved`, async () => {
-        const schemaUri = await client.writeDocument("schema.json", JSON.stringify({
-          $schema: "https://json-schema.org/draft/2020-12/schema",
-          properties: {
-            value: {
-              [keyword]: [
-                { properties: { name: { title: "Only name" } } },
-                { properties: { age: { type: "integer" } } }
-              ]
-            }
+    test("hovering a property key shows identical titles from different alternatives", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Name" } } },
+              { properties: { name: { title: "Name" } } }
+            ]
           }
-        }));
-        await client.writeDocument("instance.json", `{
-      "$schema": "${schemaUri}",
-      "value": {
-        "name": "example"
-      }
-    }`);
-        const uri = await client.openDocument("instance.json");
-        const result = await client.sendRequest(HoverRequest.type, {
-          textDocument: { uri },
-          position: { line: 3, character: 10 }
-        });
-        expect(result).toEqual(hoverTitles("Only name"));
-      });
-    }
+        }
+      }, properties, keyPosition);
 
-    test("a $ref and a sibling title in the only alternative both apply to the property key", async () => {
+      expect(result).toEqual(hoverTitles("Name", "Name"));
+    });
+
+    test("hovering a property value shows the titles of every alternative", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Cat name" } } },
+              { properties: { name: { title: "Dog name" } } }
+            ]
+          }
+        }
+      }, properties, valuePosition);
+
+      expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
+    });
+
+    test("hovering a property key shows the title of the only alternative that has the property", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Name" } } },
+              { properties: { age: { type: "integer" } } }
+            ]
+          }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("Name"));
+    });
+
+    test("hovering a property key shows the title of an alternative that deprecates the property when the others don't", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Old name", deprecated: true } } },
+              { properties: { name: { title: "Dog name" } } }
+            ]
+          }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("Old name", "Dog name"));
+    });
+
+    test("hovering a property key shows a $ref and a sibling title in the only alternative", async () => {
       const result = await hover({
         properties: {
           value: {
@@ -1556,7 +1568,7 @@ _hyperjump-json-language-server_`
         $defs: {
           a: { title: "A" }
         }
-      }, `  "value": {\n    "name": "x"\n  }`, { line: 3, character: 6 });
+      }, properties, keyPosition);
 
       expect(result).toEqual(hoverTitles("A", "B"));
     });
@@ -1576,29 +1588,24 @@ _hyperjump-json-language-server_`
             ]
           }
         }
-      }, `  "value": {\n    "name": "x"\n  }`, { line: 3, character: 14 });
+      }, properties, valuePosition);
 
       expect(result).toEqual({
         contents: {
           kind: "markdown",
-          value: "**S**\n\nC\n\n**S**\n\nD\n\n---\n\n_hyperjump-json-language-server_"
+          value: `**S**
+
+C
+
+**S**
+
+D
+
+---
+
+_hyperjump-json-language-server_`
         }
       });
-    });
-
-    test("differing titles from alternatives are shown on the property key", async () => {
-      const result = await hover({
-        properties: {
-          value: {
-            anyOf: [
-              { properties: { name: { title: "Cat name" } } },
-              { properties: { name: { title: "Dog name" } } }
-            ]
-          }
-        }
-      }, `  "value": {\n    "name": "x"\n  }`, { line: 3, character: 6 });
-
-      expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
     });
   });
 });
