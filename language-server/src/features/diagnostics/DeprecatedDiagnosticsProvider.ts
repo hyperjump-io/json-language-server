@@ -44,17 +44,18 @@ export class DeprecatedDiagnosticsProvider implements DiagnosticsProvider {
 
       const plugin = LspEvaluationPlugin.from(result);
 
-      const getDeprecated = (annotations: Annotation[]) => annotations.filter((annotation) => annotation.deprecated());
-
-      // Every schema that deprecates the node contributes its message. Like
-      // VS Code, only the plain text message is used for diagnostics.
-      const report = (node: Node, deprecated: Annotation[]) => {
-        if (deprecated.length === 0) {
+      // A node is deprecated if any of the deciding annotations deprecate it.
+      // Then every schema that deprecates it contributes its message, including
+      // the ones that only apply if a parent's alternative does. Like VS Code,
+      // only the plain text message is used for diagnostics.
+      const report = (node: Node, annotations: Annotation[], deciding = annotations) => {
+        if (!deciding.some((annotation) => annotation.deprecated())) {
           return;
         }
 
         const messages = Pact.pipe(
-          deprecated,
+          annotations,
+          Pact.filter((annotation) => annotation.deprecated()),
           Pact.map((annotation) => annotation.deprecationMessage()),
           Pact.filter((message) => message !== undefined),
           Pact.collectArray
@@ -75,10 +76,11 @@ export class DeprecatedDiagnosticsProvider implements DiagnosticsProvider {
         // The root and array items don't have a key, so a deprecated location
         // is marked on the value
         if (node.parent?.type !== "property") {
-          report(node, [
-            ...getDeprecated(plugin.getLocationAnnotations(pointer)),
-            ...getDeprecated(plugin.getValueAnnotations(pointer))
-          ]);
+          report(
+            node,
+            [...plugin.getDescriptiveAnnotations(pointer), ...plugin.getValueAnnotations(pointer)],
+            [...plugin.getLocationAnnotations(pointer), ...plugin.getValueAnnotations(pointer)]
+          );
         }
 
         // Properties are checked from the object because walkNodes doesn't
@@ -88,9 +90,9 @@ export class DeprecatedDiagnosticsProvider implements DiagnosticsProvider {
             const [keyNode, valueNode] = propertyNode.children!;
             const propertyPointer = JsonPointer.append(keyNode.value, pointer);
 
-            report(keyNode, getDeprecated(plugin.getLocationAnnotations(propertyPointer)));
+            report(keyNode, plugin.getDescriptiveAnnotations(propertyPointer), plugin.getLocationAnnotations(propertyPointer));
             if (valueNode) {
-              report(valueNode, getDeprecated(plugin.getValueAnnotations(propertyPointer)));
+              report(valueNode, plugin.getValueAnnotations(propertyPointer));
             }
           }
         }

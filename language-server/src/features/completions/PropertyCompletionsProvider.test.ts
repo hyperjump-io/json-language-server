@@ -2170,6 +2170,22 @@ describe("Property completions", () => {
         expect(JSON.stringify(name?.documentation)).toContain("textId");
       });
 
+      test(`${keyword}: a deprecation message is kept when its alternative has a flag the others don't`, async () => {
+        const items = await suggestions({
+          properties: {
+            value: {
+              [keyword]: [
+                { properties: { name: { deprecationMessage: "Use a.", doNotSuggest: true } } },
+                { properties: { name: { type: "string", deprecationMessage: "Use b." } } }
+              ]
+            }
+          }
+        });
+        const name = items.find(({ label }) => label === "name");
+        expect(name?.tags).toEqual([CompletionItemTag.Deprecated]);
+        expect(name?.documentation).toEqual({ kind: MarkupKind.PlainText, value: "Use a.\n\nUse b." });
+      });
+
       test(`${keyword}: the rule also applies to deeper property locations`, async () => {
         const items = await suggestions({
           properties: {
