@@ -13,8 +13,10 @@ import type { SchemaEvaluation } from "../services/JsonSchema.ts";
 
 // A location annotation applies no matter what the value at the location is.
 // A value annotation applies only because of what the value is, such as an
-// annotation from an anyOf alternative.
-type RecordedAnnotation = { kind: "location" | "value"; annotation: AnnotationRecord };
+// annotation from an anyOf alternative. A conditional annotation would be a
+// location annotation, but it comes from an anyOf/oneOf alternative of a parent
+// location, so it applies only if that alternative does.
+type RecordedAnnotation = { kind: "location" | "value" | "conditional"; annotation: AnnotationRecord };
 type RecordedAnnotations = Record<string, RecordedAnnotation[]>;
 
 // Value sets are built only when something asks for the completions or
@@ -297,25 +299,26 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
         annotationValues = discriminatedValues;
     }
 
-    const isConditional = conditionalKeywords.has(keywordId);
-    for (const { pointer, annotations } of annotationValues) {
-      appendAnnotations(schemaContext.schemaAnnotations!, annotations, isConditional ? pointer : undefined);
+    if (keywordId === "https://json-schema.org/keyword/anyOf" || keywordId === "https://json-schema.org/keyword/oneOf") {
+      appendAlternativeAnnotations(schemaContext.schemaAnnotations!, annotationValues, instance.pointer);
+    } else {
+      const isConditional = conditionalKeywords.has(keywordId);
+      for (const { pointer, annotations } of annotationValues) {
+        appendAnnotations(schemaContext.schemaAnnotations!, annotations, isConditional ? pointer : undefined);
+      }
     }
 
     // The schema's completions are only shared once the schema is done, so
     // they're combined in place rather than copied for every keyword
     switch (keywordId) {
       case "https://json-schema.org/keyword/anyOf": {
-        const combinedCompletions: Completions = Object.create(null);
-        for (const { completions } of discriminatedValues) {
-          unionInto(combinedCompletions, completions);
-        }
-        intersectInto(schemaContext.completions!, combinedCompletions);
+        const combine = (sets: JsonValueSet[]) => sets.reduce((result, set) => result.union(set));
+        intersectInto(schemaContext.completions!, combineAlternatives(discriminatedValues.map(({ completions }) => completions), combine));
         break;
       }
 
       case "https://json-schema.org/keyword/oneOf": {
-        intersectInto(schemaContext.completions!, exclusiveUnion(discriminatedValues.map(({ completions }) => completions)));
+        intersectInto(schemaContext.completions!, combineAlternatives(discriminatedValues.map(({ completions }) => completions), (sets) => JsonValueSet.exclusiveUnion(sets)));
         break;
       }
 
@@ -357,13 +360,13 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
   // properties or properties declared by the schema that aren't in the
   // instance, have the annotations of the values that could be there.
 
-  // All annotations at a location, both location and value annotations
+  // All annotations at a location, of every kind
   getAnnotations(instanceLocation: string): Annotation[] {
     if (instanceLocation in this.annotations) {
       return toAnnotations(this.annotations[instanceLocation].map(({ annotation }) => annotation));
     }
 
-    return [...this.getLocationAnnotations(instanceLocation), ...this.getValueAnnotations(instanceLocation)];
+    return [...this.getDescriptiveAnnotations(instanceLocation), ...this.getValueAnnotations(instanceLocation)];
   }
 
   // The annotations that apply no matter what the value at the location is.
@@ -376,6 +379,18 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     return toAnnotations(this.completions[instanceLocation]?.().getLocationAnnotations() ?? []);
   }
 
+  // The location annotations and the ones that would be, but only apply if the
+  // anyOf/oneOf alternative of a parent location they come from applies. They
+  // describe the property or item, but the conditional ones don't decide
+  // anything about it, such as whether it's deprecated.
+  getDescriptiveAnnotations(instanceLocation: string): Annotation[] {
+    if (instanceLocation in this.annotations) {
+      return toAnnotations(this.getAnnotationsOfKind(instanceLocation, "location", "conditional"));
+    }
+
+    return toAnnotations(this.completions[instanceLocation]?.().getDescriptiveAnnotations() ?? []);
+  }
+
   // The annotations that apply because of what the value at the location is.
   // For example, the annotations of an anyOf alternative.
   getValueAnnotations(instanceLocation: string): Annotation[] {
@@ -386,10 +401,10 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     return toAnnotations(this.completions[instanceLocation]?.().getMemberAnnotations() ?? []);
   }
 
-  private getAnnotationsOfKind(instanceLocation: string, kind: RecordedAnnotation["kind"]): AnnotationRecord[] {
+  private getAnnotationsOfKind(instanceLocation: string, ...kinds: RecordedAnnotation["kind"][]): AnnotationRecord[] {
     const annotations: AnnotationRecord[] = [];
     for (const recorded of this.annotations[instanceLocation]) {
-      if (recorded.kind === kind) {
+      if (kinds.includes(recorded.kind)) {
         annotations.push(recorded.annotation);
       }
     }
@@ -579,14 +594,6 @@ function intersectInto(target: Completions, source: Completions) {
   }
 }
 
-function unionInto(target: Completions, source: Completions) {
-  for (const pointer in source) {
-    const existing = target[pointer];
-    const other = source[pointer];
-    target[pointer] = existing ? lazy(() => existing().union(other())) : other;
-  }
-}
-
 function negateInto(target: Completions, source: Completions) {
   for (const pointer in source) {
     const existing = target[pointer];
@@ -597,22 +604,85 @@ function negateInto(target: Completions, source: Completions) {
   }
 }
 
-function exclusiveUnion(records: Completions[]): Completions {
-  const setsByPointer: Record<string, LazyValueSet[]> = Object.create(null);
-  for (const record of records) {
-    for (const pointer in record) {
-      setsByPointer[pointer] ??= [];
-      setsByPointer[pointer].push(record[pointer]);
+// Combines the anyOf/oneOf alternatives' annotations at each location they
+// reach. The alternatives' annotations at the anyOf/oneOf's own location are
+// value annotations. At child locations, their location annotations are
+// conditional if they carry a flag that not every alternative that offers the
+// location has. An alternative offers a location if it has annotations or
+// completions there.
+function appendAlternativeAnnotations(target: RecordedAnnotations, alternatives: SchemaResult[], valuePointer: string) {
+  for (const { annotations } of alternatives) {
+    if (valuePointer in annotations) {
+      appendAnnotations(target, { [valuePointer]: annotations[valuePointer] }, valuePointer);
     }
   }
 
-  const result: Completions = Object.create(null);
-  for (const pointer in setsByPointer) {
-    const sets = setsByPointer[pointer];
-    result[pointer] = lazy(() => JsonValueSet.exclusiveUnion(sets.map((set) => set())));
+  const pointers = new Set(alternatives.flatMap(({ annotations }) => Object.keys(annotations)));
+  pointers.delete(valuePointer);
+  for (const pointer of pointers) {
+    const offering = alternatives
+      .filter(({ annotations, completions }) => pointer in annotations || pointer in completions)
+      .map(({ annotations }) => annotations[pointer] ?? []);
+    const conditional = conditionalAnnotations(offering.map((records) => records
+      .filter(({ kind }) => kind === "location")
+      .map(({ annotation }) => annotation)));
+    for (const records of offering) {
+      appendAnnotations(target, {
+        [pointer]: records.map(({ kind, annotation }) => ({ kind: conditional.has(annotation) ? "conditional" : kind, annotation }))
+      });
+    }
   }
+}
 
+// Combines the alternatives' value sets at each location they reach. Their
+// location annotations become conditional like they do for evaluated locations.
+function combineAlternatives(alternatives: Completions[], combine: (sets: JsonValueSet[]) => JsonValueSet): Completions {
+  const byPointer = alternativesByPointer(alternatives);
+  const result: Completions = Object.create(null);
+  for (const pointer in byPointer) {
+    const lazySets = byPointer[pointer];
+    result[pointer] = lazy(() => {
+      const sets = lazySets.map((set) => set());
+      const conditional = conditionalAnnotations(sets.map((set) => set.getLocationAnnotations()));
+      return combine(sets.map((set) => set.withConditionalAnnotations(conditional)));
+    });
+  }
   return result;
+}
+
+// What each alternative has at each location, for only the alternatives that
+// reach that location
+function alternativesByPointer<T>(alternatives: Record<string, T>[]): Record<string, T[]> {
+  const byPointer: Record<string, T[]> = Object.create(null);
+  for (const alternative of alternatives) {
+    for (const pointer in alternative) {
+      (byPointer[pointer] ??= []).push(alternative[pointer]);
+    }
+  }
+  return byPointer;
+}
+
+// Flags decide something about a location rather than describe it, so one
+// alternative having a flag doesn't mean the location has it
+const flags = [
+  (annotation: Annotation) => annotation.doNotSuggest(),
+  (annotation: Annotation) => annotation.deprecated()
+];
+
+// The location annotations of each alternative at one location that only apply
+// if that alternative does. A flag applies no matter which alternative applies
+// only if every alternative has it.
+function conditionalAnnotations(alternatives: AnnotationRecord[][]): Set<AnnotationRecord> {
+  const conditional = new Set<AnnotationRecord>();
+  for (const flag of flags) {
+    const flagged = alternatives.map((records) => records.filter((record) => flag(new Annotation(record))));
+    if (flagged.some((records) => records.length === 0)) {
+      for (const record of flagged.flat()) {
+        conditional.add(record);
+      }
+    }
+  }
+  return conditional;
 }
 
 // Adds a keyword's annotation without an instance, for locations that
@@ -635,24 +705,26 @@ function toAnnotations(records: AnnotationRecord[]): Annotation[] {
   return records.map((record) => new Annotation(record));
 }
 
-// A schema's annotations are only used once at a location. If they apply both
-// no matter what the value is and because of what the value is, they're a
-// location annotation. Annotations at `valuePointer` are appended as value
-// annotations.
+// A schema's annotations are only used once at a location. If they're recorded
+// as more than one kind, the one that applies most unconditionally is kept:
+// location, then value, then conditional. Annotations at `valuePointer` are
+// appended as value annotations.
 function appendAnnotations(target: RecordedAnnotations, source: RecordedAnnotations, valuePointer?: string) {
   for (const pointer in source) {
     target[pointer] ??= [];
-    const isValue = pointer === valuePointer;
     for (const recorded of source[pointer]) {
+      const kind = pointer === valuePointer ? "value" : recorded.kind;
       const index = target[pointer].findIndex(({ annotation }) => annotation === recorded.annotation);
       if (index === -1) {
-        target[pointer].push(isValue ? { kind: "value", annotation: recorded.annotation } : recorded);
-      } else if (!isValue && recorded.kind === "location") {
-        target[pointer][index] = recorded;
+        target[pointer].push({ kind, annotation: recorded.annotation });
+      } else if (kindPrecedence[kind] < kindPrecedence[target[pointer][index].kind]) {
+        target[pointer][index] = { kind, annotation: recorded.annotation };
       }
     }
   }
 }
+
+const kindPrecedence: Record<RecordedAnnotation["kind"], number> = { location: 0, value: 1, conditional: 2 };
 
 function splitPointer(pointer: string): [string, string] {
   const lastSlash = pointer.lastIndexOf("/");

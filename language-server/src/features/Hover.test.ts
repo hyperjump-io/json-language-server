@@ -1475,6 +1475,139 @@ _hyperjump-json-language-server_`
 
     expect(result).toBeNull();
   });
+
+  describe("annotations from a parent's anyOf/oneOf alternatives", () => {
+    const properties = `  "value": {\n    "name": "x"\n  }`;
+    const keyPosition = { line: 3, character: 6 };
+    const valuePosition = { line: 3, character: 14 };
+
+    test("hovering a property key shows the titles of every alternative", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Cat name" } } },
+              { properties: { name: { title: "Dog name" } } }
+            ]
+          }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
+    });
+
+    test("hovering a property key shows identical titles from different alternatives", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Name" } } },
+              { properties: { name: { title: "Name" } } }
+            ]
+          }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("Name", "Name"));
+    });
+
+    test("hovering a property value shows the titles of every alternative", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Cat name" } } },
+              { properties: { name: { title: "Dog name" } } }
+            ]
+          }
+        }
+      }, properties, valuePosition);
+
+      expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
+    });
+
+    test("hovering a property key shows the title of the only alternative that has the property", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Name" } } },
+              { properties: { age: { type: "integer" } } }
+            ]
+          }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("Name"));
+    });
+
+    test("hovering a property key shows the title of an alternative that deprecates the property when the others don't", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { title: "Old name", deprecated: true } } },
+              { properties: { name: { title: "Dog name" } } }
+            ]
+          }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("Old name", "Dog name"));
+    });
+
+    test("hovering a property key shows a $ref and a sibling title in the only alternative", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            anyOf: [
+              { properties: { name: { $ref: "#/$defs/a", title: "B" } } }
+            ]
+          }
+        },
+        $defs: {
+          a: { title: "A" }
+        }
+      }, properties, keyPosition);
+
+      expect(result).toEqual(hoverTitles("A", "B"));
+    });
+
+    test("a schema with alternatives applied twice contributes its annotations only once", async () => {
+      const result = await hover({
+        properties: {
+          value: {
+            allOf: [{ $ref: "#/$defs/v" }, { $ref: "#/$defs/v" }]
+          }
+        },
+        $defs: {
+          v: {
+            anyOf: [
+              { properties: { name: { title: "S", description: "C" } } },
+              { properties: { name: { title: "S", description: "D" } } }
+            ]
+          }
+        }
+      }, properties, valuePosition);
+
+      expect(result).toEqual({
+        contents: {
+          kind: "markdown",
+          value: `**S**
+
+C
+
+**S**
+
+D
+
+---
+
+_hyperjump-json-language-server_`
+        }
+      });
+    });
+  });
 });
 
 describe("Hover for clients that don't support markdown", () => {

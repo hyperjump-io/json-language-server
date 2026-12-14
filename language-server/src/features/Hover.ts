@@ -34,13 +34,14 @@ export class Hover {
         }
 
         // A property key is described by the annotations that apply no matter
-        // what its value is. A value is also described by the annotations that
+        // what its value is, including the ones that only apply if a parent's
+        // alternative does. A value is also described by the annotations that
         // apply because of what it is, after the more general ones.
         const plugin = LspEvaluationPlugin.from(result);
         const pointer = jsonDocument.getPointerForNode(node);
         const annotations = jsonDocument.isPropertyKey(node)
-          ? plugin.getLocationAnnotations(pointer)
-          : [...plugin.getLocationAnnotations(pointer), ...plugin.getValueAnnotations(pointer)];
+          ? plugin.getDescriptiveAnnotations(pointer)
+          : [...plugin.getDescriptiveAnnotations(pointer), ...plugin.getValueAnnotations(pointer)];
 
         const documentation = describeAnnotations(annotations, this.supportsMarkdown);
         if (documentation.length === 0) {

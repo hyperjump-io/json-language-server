@@ -131,6 +131,65 @@ describe("Deprecated Diagnostics", () => {
     ]);
   });
 
+  test("a property deprecated in only one anyOf alternative isn't reported", async () => {
+    fixtureSchemaUri = await client.writeDocument("schema.json", `{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "name": { "deprecationMessage": "Use fullName instead." }
+          }
+        },
+        {
+          "properties": {
+            "name": { "type": "string" }
+          }
+        }
+      ]
+    }`);
+
+    await client.writeDocument("instance.json", `{
+      "$schema": "${fixtureSchemaUri}",
+      "name": "Alice"
+    }`);
+    const diagnostics = client.getDiagnostics("instance.json");
+    await client.openDocument("instance.json");
+
+    await expect(diagnostics).resolves.toHaveLength(0);
+  });
+
+  test("a property deprecated in every anyOf alternative is reported with the message of an alternative with doNotSuggest the others don't have", async () => {
+    fixtureSchemaUri = await client.writeDocument("schema.json", `{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "name": {
+              "deprecationMessage": "Use a.",
+              "doNotSuggest": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "name": { "deprecationMessage": "Use b." }
+          }
+        }
+      ]
+    }`);
+
+    await client.writeDocument("instance.json", `{
+      "$schema": "${fixtureSchemaUri}",
+      "name": "Alice"
+    }`);
+    const diagnostics = client.getDiagnostics("instance.json");
+    await client.openDocument("instance.json");
+
+    await expect(diagnostics).resolves.toEqual([
+      expect.objectContaining({ message: "Use a.\nUse b." })
+    ]);
+  });
+
   test("a deprecated property is reported on its key even if it doesn't have a value", async () => {
     fixtureSchemaUri = await client.writeDocument("schema.json", `{
       "$schema": "https://json-schema.org/draft/2020-12/schema",
