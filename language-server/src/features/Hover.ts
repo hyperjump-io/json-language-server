@@ -52,7 +52,7 @@ export class Hover {
         // is slow to build, so it's only built if the value could be an enum
         // value.
         if (!isPropertyKey && node.type !== "property" && annotations.some((annotation) => annotation.hasEnum())) {
-          documentation.push(...describeEnumValue(annotations, canonicalJson(jsonDocument.getNodeValue(node))));
+          documentation.push(...describeEnumValue(annotations, canonicalJson(jsonDocument.getNodeValue(node)), this.supportsMarkdown));
         }
 
         if (documentation.length === 0) {

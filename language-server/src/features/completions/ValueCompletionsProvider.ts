@@ -52,7 +52,7 @@ export class ValueCompletionsProvider implements CompletionsProvider {
         // because of its location. Its enum description is about what it is
         // too, but it's in the schema of its location or of an alternative.
         const enumDescriptions = completion.kind === "value"
-          ? describeEnumValue(plugin.getCompletionAnnotations(context.instanceLocation, completion.value), completion.value)
+          ? describeEnumValue(plugin.getCompletionAnnotations(context.instanceLocation, completion.value), completion.value, context.supportsMarkdown)
           : [];
         describeCompletion(completionItem, completion.annotations, context.supportsMarkdown, completion.annotations, enumDescriptions);
 

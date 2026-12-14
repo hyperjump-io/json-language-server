@@ -5286,4 +5286,30 @@ describe("Value completions for clients that don't support markdown", () => {
     ]);
     expect(completions[1]).not.toHaveProperty("documentation");
   });
+
+  test("enumDescriptions is used instead of markdownEnumDescriptions", async () => {
+    const schemaUri = await client.writeDocument("schema.json", JSON.stringify({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        level: {
+          enum: ["debug", "error"],
+          enumDescriptions: ["Log everything", "Log *errors* only"],
+          markdownEnumDescriptions: ["Log _everything_", "Log **errors** only"]
+        }
+      }
+    }));
+    await client.writeDocument("instance.json", `{\n  "$schema": "${schemaUri}",\n  "level":\n}`);
+    const uri = await client.openDocument("instance.json");
+
+    const completions = await client.sendRequest(CompletionRequest.type, {
+      textDocument: { uri },
+      position: { line: 2, character: 10 }
+    }) as CompletionItem[];
+
+    expect(completions).toMatchObject([
+      { label: `"debug"`, documentation: { kind: MarkupKind.PlainText, value: "Log everything" } },
+      { label: `"error"`, documentation: { kind: MarkupKind.PlainText, value: "Log *errors* only" } }
+    ]);
+  });
 });

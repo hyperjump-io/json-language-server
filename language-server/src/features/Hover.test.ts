@@ -1765,7 +1765,7 @@ describe("Hover for clients that don't support markdown", () => {
     await client.stop();
   });
 
-  const hover = async (nameSchema: object) => {
+  const hover = async (nameSchema: object, position = { line: 2, character: 4 }) => {
     const schemaUri = await client.writeDocument("schema.json", JSON.stringify({
       $schema: "https://json-schema.org/draft/2020-12/schema",
       properties: { name: nameSchema }
@@ -1773,7 +1773,7 @@ describe("Hover for clients that don't support markdown", () => {
     await client.writeDocument("instance.json", `{\n  "$schema": "${schemaUri}",\n  "name": "x"\n}`);
     const uri = await client.openDocument("instance.json");
 
-    return client.sendRequest(HoverRequest.type, { textDocument: { uri }, position: { line: 2, character: 4 } });
+    return client.sendRequest(HoverRequest.type, { textDocument: { uri }, position });
   };
 
   test("hover is plain text without escaping", async () => {
@@ -1796,5 +1796,17 @@ describe("Hover for clients that don't support markdown", () => {
     const result = await hover({ markdownDescription: "_Markdown_" });
 
     expect(result).toBeNull();
+  });
+
+  test("enumDescriptions is used instead of markdownEnumDescriptions", async () => {
+    const result = await hover({
+      enum: ["x"],
+      enumDescriptions: ["The *x*"],
+      markdownEnumDescriptions: ["The **x**"]
+    }, { line: 2, character: 11 });
+
+    expect(result).toEqual({
+      contents: { kind: MarkupKind.PlainText, value: "The *x*\n\n---\n\nhyperjump-json-language-server" }
+    });
   });
 });

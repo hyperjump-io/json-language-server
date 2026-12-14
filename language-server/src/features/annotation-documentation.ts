@@ -32,10 +32,10 @@ export const supportsMarkdown = (formats: MarkupKind[] | undefined) => !!formats
 // The descriptions of a value, given as its canonical JSON, from every
 // annotation whose enum includes it. Prefers markdownEnumDescriptions over
 // enumDescriptions.
-export const describeEnumValue = (annotations: Annotation[], value: string): MarkupContent[] => {
+export const describeEnumValue = (annotations: Annotation[], value: string, supportsMarkdown: boolean): MarkupContent[] => {
   const documentation: MarkupContent[] = [];
   for (const annotation of annotations) {
-    const markdownDescription = annotation.markdownEnumDescription(value);
+    const markdownDescription = supportsMarkdown ? annotation.markdownEnumDescription(value) : undefined;
     const description = annotation.enumDescription(value);
     if (markdownDescription) {
       documentation.push({ kind: MarkupKind.Markdown, value: markdownDescription });
