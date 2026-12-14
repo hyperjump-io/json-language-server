@@ -1532,7 +1532,8 @@ _hyperjump-json-language-server_`
     }`);
         const uri = await client.openDocument("instance.json");
         const result = await client.sendRequest(HoverRequest.type, {
-          textDocument: { uri }, position: { line: 3, character: 10 }
+          textDocument: { uri },
+          position: { line: 3, character: 10 }
         });
         expect(result).toEqual(hoverTitles("Only name"));
       });
