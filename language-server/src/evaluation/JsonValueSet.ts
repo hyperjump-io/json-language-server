@@ -1,7 +1,4 @@
-import { withoutUnsharedConditionalKeywords } from "./SharedAnnotations.ts";
-
 import type { AnnotationRecord } from "./Annotation.ts";
-import type { SharedConditionalFlags } from "./SharedAnnotations.ts";
 
 export type JsonSchemaType = "string" | "number" | "integer" | "boolean" | "null" | "array" | "object";
 
@@ -43,6 +40,10 @@ export class JsonValueSet {
   // is. They only become member annotations when the set is made conditional
   // with withMemberAnnotations.
   private annotations: AnnotationRecord[] = [];
+  // The location annotations that only apply if the anyOf/oneOf alternative
+  // of a parent location they come from applies. They're kept in annotations
+  // so they stay in order with the others.
+  private conditional = new Set<AnnotationRecord>();
 
   static any(): JsonValueSet {
     return new JsonValueSet()
@@ -158,11 +159,18 @@ export class JsonValueSet {
   // the value is
   annotate(annotation: AnnotationRecord): this {
     this.annotations = mergeAnnotations(this.annotations, [annotation]);
+    this.conditional.delete(annotation);
     return this;
   }
 
   // The annotations that apply no matter which member the value is
   getLocationAnnotations(): AnnotationRecord[] {
+    return this.annotations.filter((annotation) => !this.conditional.has(annotation));
+  }
+
+  // The location annotations, and the ones that would be but only apply if the
+  // alternative of a parent location they come from applies
+  getDescriptiveAnnotations(): AnnotationRecord[] {
     return this.annotations;
   }
 
@@ -197,6 +205,7 @@ export class JsonValueSet {
       copy.buckets.set(type, cloneBucket(bucket));
     }
     copy.annotations = [...this.annotations];
+    copy.conditional = new Set(this.conditional);
     return copy;
   }
 
@@ -205,38 +214,50 @@ export class JsonValueSet {
   // anyOf alternative, before combining it with the others.
   withMemberAnnotations(): JsonValueSet {
     const copy = this.clone();
-    copy.annotations = [];
+    const location = this.getLocationAnnotations();
+    copy.annotations = [...this.conditional];
     for (const bucket of copy.buckets.values()) {
       if (bucket.kind === "finite") {
         for (const [value, annotations] of bucket.values) {
-          bucket.values.set(value, mergeAnnotations(annotations, this.annotations));
+          bucket.values.set(value, mergeAnnotations(annotations, location));
         }
       } else {
-        bucket.annotations = mergeAnnotations(bucket.annotations, this.annotations);
+        bucket.annotations = mergeAnnotations(bucket.annotations, location);
         for (const [value, annotations] of bucket.valueAnnotations) {
-          bucket.valueAnnotations.set(value, mergeAnnotations(annotations, this.annotations));
+          bucket.valueAnnotations.set(value, mergeAnnotations(annotations, location));
         }
       }
     }
     return copy;
   }
 
-  // Reconcile only conditional suppression/deprecation flags for alternatives
-  // offering this child pointer. Keep all other location annotations in their
-  // original records so titles, snippets and identity-based deduplication work.
-  withReconciledLocationAnnotations(shared: SharedConditionalFlags): JsonValueSet {
+  // Makes the given location annotations conditional. Use this when the set
+  // is for a child location of one alternative of a parent location.
+  withConditionalAnnotations(conditional: Set<AnnotationRecord>): JsonValueSet {
     const copy = this.clone();
-    copy.annotations = this.annotations.map((annotation) => withoutUnsharedConditionalKeywords(annotation, shared));
+    for (const annotation of conditional) {
+      if (this.annotations.includes(annotation)) {
+        copy.conditional.add(annotation);
+      }
+    }
     return copy;
+  }
+
+  // The location annotations of combined sets. An annotation is conditional
+  // only if it isn't unconditional in any of them.
+  private static combineLocationAnnotations(result: JsonValueSet, sets: JsonValueSet[]) {
+    for (const set of sets) {
+      result.annotations = mergeAnnotations(result.annotations, set.annotations);
+    }
+    result.conditional = new Set(result.annotations.filter((annotation) => sets
+      .every((set) => !set.annotations.includes(annotation) || set.conditional.has(annotation))));
   }
 
   // Location annotations from every set still apply to every member. Members
   // keep the annotations from the one set that admits them.
   static exclusiveUnion(sets: JsonValueSet[]): JsonValueSet {
     const result = new JsonValueSet();
-    for (const set of sets) {
-      result.annotations = mergeAnnotations(result.annotations, set.annotations);
-    }
+    JsonValueSet.combineLocationAnnotations(result, sets);
 
     for (const type of ALL_TYPES) {
       const buckets: Bucket[] = [];
@@ -312,7 +333,7 @@ export class JsonValueSet {
   // members keep the annotations from both sets.
   intersect(other: JsonValueSet): JsonValueSet {
     const result = new JsonValueSet();
-    result.annotations = mergeAnnotations(this.annotations, other.annotations);
+    JsonValueSet.combineLocationAnnotations(result, [this, other]);
 
     for (const type of ALL_TYPES) {
       const a = this.buckets.get(type);
@@ -364,7 +385,7 @@ export class JsonValueSet {
   // keep the annotations from whichever sets admit them.
   union(other: JsonValueSet): JsonValueSet {
     const result = new JsonValueSet();
-    result.annotations = mergeAnnotations(this.annotations, other.annotations);
+    JsonValueSet.combineLocationAnnotations(result, [this, other]);
 
     for (const type of ALL_TYPES) {
       const a = this.buckets.get(type);

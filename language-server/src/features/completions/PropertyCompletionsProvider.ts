@@ -47,9 +47,9 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
 
         const propertyLocation = JsonPointer.append(propertyName, instanceLocation);
         const annotations = plugin.getLocationAnnotations(propertyLocation);
-        // Annotations from the parent's anyOf/oneOf alternatives are location
-        // annotations here, so one alternative's doNotSuggest hides the
-        // property until a discriminant rules that alternative out
+        // A doNotSuggest from one of the parent's anyOf/oneOf alternatives is
+        // only a location annotation if every alternative that offers the
+        // property has it
         if (annotations.some((annotation) => annotation.doNotSuggest())) {
           continue;
         }
@@ -68,9 +68,10 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           command: { title: "Suggest", command: "editor.action.triggerSuggest" }
         };
 
-        // A property is described and deprecated only by the annotations that
-        // apply no matter what its value is
-        describeCompletion(completionItem, annotations, context.supportsMarkdown);
+        // A property is deprecated only by the annotations that apply no matter
+        // what its value is. It's also described by the ones that only apply if
+        // a parent's alternative does.
+        describeCompletion(completionItem, plugin.getDescriptiveAnnotations(propertyLocation), context.supportsMarkdown, annotations);
 
         completionItems.push(completionItem);
       }

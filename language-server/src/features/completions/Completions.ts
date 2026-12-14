@@ -122,10 +122,11 @@ const getCompletionContext = (jsonDocument: JsonDocument, position: Position, su
 };
 
 // Describes a completion with its annotations. It's marked as deprecated if any
-// of them deprecate it, and its documentation leads with their deprecation
-// messages followed by the titles and descriptions.
-export const describeCompletion = (completionItem: CompletionItem, annotations: Annotation[], supportsMarkdown: boolean) => {
-  const deprecated = annotations.filter((annotation) => annotation.deprecated());
+// of the deprecating ones deprecate it, and its documentation leads with their
+// deprecation messages followed by the titles and descriptions of all of them.
+// The deprecating annotations are a subset of the annotations.
+export const describeCompletion = (completionItem: CompletionItem, annotations: Annotation[], supportsMarkdown: boolean, deprecating = annotations) => {
+  const deprecated = deprecating.filter((annotation) => annotation.deprecated());
   if (deprecated.length > 0) {
     completionItem.tags = [CompletionItemTag.Deprecated];
   }

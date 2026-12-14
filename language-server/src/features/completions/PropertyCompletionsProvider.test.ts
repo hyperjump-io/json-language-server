@@ -2105,6 +2105,22 @@ describe("Property completions", () => {
         expect(name?.tags).toBeUndefined();
       });
 
+      test(`${keyword}: a title from an alternative that deprecates the property alone documents it`, async () => {
+        const items = await suggestions({
+          properties: {
+            value: {
+              [keyword]: [
+                { properties: { name: { title: "Old name", deprecationMessage: "Use fullName." } } },
+                { properties: { name: { title: "Dog name", type: "string" } } }
+              ]
+            }
+          }
+        });
+        const name = items.find(({ label }) => label === "name");
+        expect(name?.tags).toBeUndefined();
+        expect(name?.documentation).toEqual({ kind: MarkupKind.Markdown, value: "**Old name**\n\n**Dog name**" });
+      });
+
       test(`${keyword}: deprecated remains set when every offering alternative agrees`, async () => {
         const items = await suggestions({
           properties: {

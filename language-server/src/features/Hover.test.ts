@@ -1512,6 +1512,11 @@ _hyperjump-json-language-server_`
         expect(result).toEqual(hoverTitles("Cat name", "Dog name"));
       });
 
+      test(`${keyword}: a title from an alternative that deprecates the property alone is shown on the property key`, async () => {
+        const result = await hoverName(keyword, { title: "Old name", deprecated: true }, { title: "Dog name" }, 10);
+        expect(result).toEqual(hoverTitles("Old name", "Dog name"));
+      });
+
       test(`${keyword}: an annotation from the only offering alternative is preserved`, async () => {
         const schemaUri = await client.writeDocument("schema.json", JSON.stringify({
           $schema: "https://json-schema.org/draft/2020-12/schema",
