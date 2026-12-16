@@ -36,6 +36,7 @@ type SchemaResult = {
   pointer: string;
   annotations: RecordedAnnotations;
   completions: Completions;
+  propertyNameCompletions: Completions;
 };
 
 type LspContext = ValidationContext & {
@@ -43,6 +44,7 @@ type LspContext = ValidationContext & {
   ownAnnotations?: AnnotationRecord;
   schemaAnnotations?: RecordedAnnotations;
   completions?: Completions;
+  propertyNameCompletions?: Completions;
   dynamicAnchors?: Record<string, string>;
   evaluatedProperties?: Set<string>;
   schemaEvaluatedProperties?: Set<string>;
@@ -58,6 +60,7 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
 
   private annotations: RecordedAnnotations = Object.create(null);
   private completions: Completions = Object.create(null);
+  private propertyNameCompletions: Completions = Object.create(null);
   private incompleteLocations: Set<string>;
   // Incomplete locations by the pointer of their parent so the keywords that
   // apply to an object only look at its own incomplete properties
@@ -99,6 +102,7 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     context.ownAnnotations = undefined;
     context.schemaAnnotations = Object.create(null);
     context.completions = Object.create(null);
+    context.propertyNameCompletions = Object.create(null);
     this.subschemaTracker.beforeSchema(context);
   }
 
@@ -108,6 +112,17 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     this.subschemaTracker.beforeKeyword(context);
 
     switch (keywordId) {
+      case "https://json-schema.org/keyword/propertyNames": {
+        if (Instance.typeOf(instance) === "object") {
+          addCompletions(
+            schemaContext.propertyNameCompletions!,
+            instance.pointer,
+            this.lazyCompletions(keywordValue as string, schemaContext, true)
+          );
+        }
+        break;
+      }
+
       case "https://json-schema.org/keyword/properties": {
         const properties = keywordValue as Record<string, string>;
         for (const propertyName in properties) {
@@ -315,11 +330,28 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
       case "https://json-schema.org/keyword/anyOf": {
         const combine = (sets: JsonValueSet[]) => sets.reduce((result, set) => result.union(set));
         intersectInto(schemaContext.completions!, combineAlternatives(discriminatedValues.map(({ completions }) => completions), combine));
+        intersectInto(
+          schemaContext.propertyNameCompletions!,
+          combineAlternatives(
+            discriminatedValues.map(({ propertyNameCompletions }) => propertyNameCompletions),
+            (sets) => combine(sets.map((set) => set.withMemberAnnotations()))
+          )
+        );
         break;
       }
 
       case "https://json-schema.org/keyword/oneOf": {
         intersectInto(schemaContext.completions!, combineAlternatives(discriminatedValues.map(({ completions }) => completions), (sets) => JsonValueSet.exclusiveUnion(sets)));
+        // Object alternatives can allow the same property name while
+        // remaining mutually exclusive for other reasons.
+        intersectInto(
+          schemaContext.propertyNameCompletions!,
+          combineAlternatives(
+            discriminatedValues.map(({ propertyNameCompletions }) => propertyNameCompletions),
+            (sets) => sets.map((set) => set.withMemberAnnotations())
+              .reduce((result, set) => result.union(set))
+          )
+        );
         break;
       }
 
@@ -336,8 +368,9 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
       }
 
       default:
-        for (const { completions } of subschemaValues) {
+        for (const { completions, propertyNameCompletions } of subschemaValues) {
           intersectInto(schemaContext.completions!, completions);
+          intersectInto(schemaContext.propertyNameCompletions!, propertyNameCompletions);
         }
     }
   }
@@ -349,11 +382,13 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     this.subschemaTracker.afterSchema(instance, context, valid, {
       pointer: instance.pointer,
       annotations: context.schemaAnnotations!,
-      completions: context.completions!
+      completions: context.completions!,
+      propertyNameCompletions: context.propertyNameCompletions!
     });
 
     this.annotations = context.schemaAnnotations!;
     this.completions = context.completions!;
+    this.propertyNameCompletions = context.propertyNameCompletions!;
   }
 
   // Locations that evaluation reached have the annotations collected while
@@ -434,6 +469,30 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     }
   }
 
+  * getPropertyNameCompletions(pointer: string) {
+    const valueSet = this.propertyNameCompletions[pointer]?.();
+    if (!valueSet) {
+      return;
+    }
+
+    for (const entry of valueSet) {
+      // Only finite string values can provide property names.
+      if (entry.kind !== "value" || !entry.value.startsWith("\"")) {
+        continue;
+      }
+
+      yield {
+        name: JSON.parse(entry.value) as string,
+        value: entry.value,
+        annotations: toAnnotations(valueSet.getAnnotations(entry.value)),
+        decidingAnnotations: toAnnotations([
+          ...valueSet.getLocationAnnotations(),
+          ...valueSet.getValueAnnotations(entry.value)
+        ])
+      };
+    }
+  }
+
   getPropertyCompletions(pointer: string) {
     const propertyNames: string[] = [];
 
@@ -453,9 +512,9 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
 
   // The context changes as evaluation continues, so the parts building needs
   // are captured now
-  private lazyCompletions(schemaLocation: string, context: LspContext): LazyValueSet {
+  private lazyCompletions(schemaLocation: string, context: LspContext, forPropertyNames = false): LazyValueSet {
     const buildContext = { ...context };
-    return lazy(() => this.buildCompletions(schemaLocation, buildContext));
+    return lazy(() => this.buildCompletions(schemaLocation, buildContext, new Set(), forPropertyNames));
   }
 
   // The values that could be at a location and their annotations, built from
@@ -464,7 +523,7 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
   // forever. A cycle adds no information, so it's treated as unconstrained.
   // $dynamicRef is resolved using the dynamic scope of the parent, so it's an
   // approximation.
-  private buildCompletions(schemaLocation: string, context: LspContext, inProgress: Set<string> = new Set()): JsonValueSet {
+  private buildCompletions(schemaLocation: string, context: LspContext, inProgress: Set<string> = new Set(), forPropertyNames = false): JsonValueSet {
     if (inProgress.has(schemaLocation)) {
       return JsonValueSet.any();
     }
@@ -485,12 +544,24 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     // annotations are in the order they appear in the schema
     const { annotation, firstAnnotationNode } = this.buildOwnAnnotations(schemaLocation, nodes, context);
 
+    // Suppression affects name suggestions, not schema validity or
+    // the completions of property values.
+    if (forPropertyNames) {
+      const metadata = new Annotation(annotation);
+      if (metadata.doNotSuggest()
+        || metadata.deprecationMessage() !== undefined
+        || metadata.markdownDeprecationMessage() !== undefined) {
+        inProgress.delete(schemaLocation);
+        return new JsonValueSet();
+      }
+    }
+
     // Most keywords don't constrain the value, so they're skipped rather than
     // intersected as an unconstrained set. Every intersection creates a new set,
     // so annotating the result in place doesn't affect any other set.
     let completions: JsonValueSet | undefined;
     for (const node of nodes) {
-      const keywordValueSet = this.buildKeywordCompletions(node, context, inProgress);
+      const keywordValueSet = this.buildKeywordCompletions(node, context, inProgress, forPropertyNames);
       if (keywordValueSet) {
         completions = completions?.intersect(keywordValueSet) ?? keywordValueSet;
       } else if (node === firstAnnotationNode) {
@@ -520,7 +591,7 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
   }
 
   // Undefined if the keyword doesn't constrain the value
-  private buildKeywordCompletions([keywordId, , keywordValue]: Node<unknown>, context: LspContext, inProgress: Set<string>): JsonValueSet | undefined {
+  private buildKeywordCompletions([keywordId, , keywordValue]: Node<unknown>, context: LspContext, inProgress: Set<string>, forPropertyNames: boolean): JsonValueSet | undefined {
     switch (keywordId) {
       case "https://json-schema.org/keyword/const":
         return new JsonValueSet().addValue(keywordValue as string);
@@ -534,33 +605,52 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
       }
 
       case "https://json-schema.org/keyword/ref":
-        return this.buildCompletions(keywordValue as string, context, inProgress);
+        return this.buildCompletions(keywordValue as string, context, inProgress, forPropertyNames);
 
       case "https://json-schema.org/keyword/dynamicRef":
-        return this.buildCompletions(context.dynamicAnchors![keywordValue as string], context, inProgress);
+        return this.buildCompletions(context.dynamicAnchors![keywordValue as string], context, inProgress, forPropertyNames);
 
       case "https://json-schema.org/keyword/draft-2020-12/dynamicRef": {
         const [, fragment, ref] = keywordValue as [string, string, string];
-        return this.buildCompletions(context.dynamicAnchors![fragment] ?? ref, context, inProgress);
+        return this.buildCompletions(context.dynamicAnchors![fragment] ?? ref, context, inProgress, forPropertyNames);
       }
 
       case "https://json-schema.org/keyword/allOf":
         // The meta-schema requires at least one subschema
         return (keywordValue as string[])
-          .map((subSchemaLocation) => this.buildCompletions(subSchemaLocation, context, inProgress))
+          .map((subSchemaLocation) => this.buildCompletions(subSchemaLocation, context, inProgress, forPropertyNames))
           .reduce((valueSet, subSchemaValueSet) => valueSet.intersect(subSchemaValueSet));
 
       case "https://json-schema.org/keyword/anyOf":
         return (keywordValue as string[]).reduce((valueSet, subSchemaLocation) => {
-          return valueSet.union(this.buildCompletions(subSchemaLocation, context, inProgress).withMemberAnnotations());
+          return valueSet.union(this.buildCompletions(subSchemaLocation, context, inProgress, forPropertyNames).withMemberAnnotations());
         }, new JsonValueSet());
 
-      case "https://json-schema.org/keyword/oneOf":
-        return JsonValueSet.exclusiveUnion(
-          (keywordValue as string[]).map((subSchemaLocation) => {
-            return this.buildCompletions(subSchemaLocation, context, inProgress).withMemberAnnotations();
+      case "https://json-schema.org/keyword/oneOf": {
+        const locations = keywordValue as string[];
+        const allowed = JsonValueSet.exclusiveUnion(
+          locations.map((location) => {
+            return this.buildCompletions(location, context, inProgress).withMemberAnnotations();
           })
         );
+
+        if (!forPropertyNames) {
+          return allowed;
+        }
+
+        // Suppressing a suggestion doesn't change which alternatives
+        // validate the name. Determine exclusivity before suppression.
+        const suggested = locations.reduce((valueSet, location) => {
+          return valueSet.union(
+            this.buildCompletions(location, context, inProgress, true).withMemberAnnotations()
+          );
+        }, new JsonValueSet());
+
+        // Use the allowed set only as a membership constraint.
+        // Double complementation preserves membership without
+        // restoring annotations from suppressed alternatives.
+        return suggested.intersect(allowed.complement().complement());
+      }
 
       case "https://json-schema.org/keyword/not":
         return this.buildCompletions(keywordValue as string, context, inProgress).complement();

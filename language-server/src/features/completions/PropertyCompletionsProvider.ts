@@ -3,6 +3,7 @@ import * as JsonPointer from "@hyperjump/json-pointer";
 import * as Pact from "@hyperjump/pact";
 import { LspEvaluationPlugin } from "../../evaluation/LspEvaluationPlugin.ts";
 import { describeCompletion } from "./Completions.ts";
+import { describeAnnotations, describeEnumValue } from "../annotation-documentation.ts";
 
 import type { CompletionItem } from "vscode-languageserver";
 import type { CompletionContext, CompletionsProvider } from "./Completions.ts";
@@ -40,7 +41,25 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
 
       const plugin = LspEvaluationPlugin.from(result);
 
-      for (const propertyName of plugin.getPropertyCompletions(instanceLocation)) {
+      const propertyNames = new Set(
+        plugin.getPropertyCompletions(instanceLocation)
+      );
+
+      const nameCompletions = new Map(
+        [...plugin.getPropertyNameCompletions(instanceLocation)]
+          .filter(({ decidingAnnotations }) => !decidingAnnotations.some(
+            (annotation) => annotation.doNotSuggest()
+              || annotation.deprecationMessage() !== undefined
+              || annotation.markdownDeprecationMessage() !== undefined
+          ))
+          .map((completion) => [completion.name, completion] as const)
+      );
+
+      for (const name of nameCompletions.keys()) {
+        propertyNames.add(name);
+      }
+
+      for (const propertyName of propertyNames) {
         if (existingPropertyNames.has(propertyName)) {
           continue;
         }
@@ -71,7 +90,31 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
         // A property is deprecated only by the annotations that apply no matter
         // what its value is. It's also described by the ones that only apply if
         // a parent's alternative does.
-        describeCompletion(completionItem, plugin.getDescriptiveAnnotations(propertyLocation), context.supportsMarkdown, annotations);
+        const nameCompletion = nameCompletions.get(propertyName);
+        const nameDocumentation = nameCompletion
+          ? describeEnumValue(
+              nameCompletion.annotations,
+              nameCompletion.value,
+              context.supportsMarkdown
+            )
+          : [];
+
+        if (nameCompletion && nameDocumentation.length === 0) {
+          nameDocumentation.push(
+            ...describeAnnotations(
+              nameCompletion.annotations,
+              context.supportsMarkdown
+            )
+          );
+        }
+
+        describeCompletion(
+          completionItem,
+          plugin.getDescriptiveAnnotations(propertyLocation),
+          context.supportsMarkdown,
+          annotations,
+          nameDocumentation
+        );
 
         completionItems.push(completionItem);
       }
