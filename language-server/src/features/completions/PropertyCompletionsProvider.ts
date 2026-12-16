@@ -55,8 +55,35 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           .map((completion) => [completion.name, completion] as const)
       );
 
-      for (const name of nameCompletions.keys()) {
-        propertyNames.add(name);
+      const candidates = [...nameCompletions.keys()]
+        .filter((name) => !existingPropertyNames.has(name))
+        .map((name) => [name, JsonPointer.append(name, instanceLocation)] as const);
+
+      if (candidates.length > 0) {
+        const hypotheticalLocations = new Set(
+          candidates.map(([, pointer]) => pointer)
+        );
+
+        const probe = new LspEvaluationPlugin(
+          new Set([
+            ...jsonDocument.collectIncompleteLocations(),
+            ...hypotheticalLocations
+          ]),
+          hypotheticalLocations
+        );
+
+        if (!await this.jsonSchema.evaluateWith(jsonDocument, probe, result)) {
+          return [];
+        }
+
+        for (const [name, pointer] of candidates) {
+          if (probe.forbidsValue(pointer)) {
+            nameCompletions.delete(name);
+            propertyNames.delete(name);
+          } else {
+            propertyNames.add(name);
+          }
+        }
       }
 
       for (const propertyName of propertyNames) {

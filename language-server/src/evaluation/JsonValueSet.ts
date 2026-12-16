@@ -478,6 +478,28 @@ export class JsonValueSet {
     return result;
   }
 
+  // Retain membership constraints without annotations or
+  // explicit completion hints.
+  membershipOnly(): JsonValueSet {
+    const result = new JsonValueSet();
+
+    for (const [type, bucket] of this.buckets) {
+      result.buckets.set(type, bucket.kind === "finite"
+        ? {
+            kind: "finite",
+            values: new Map<string, AnnotationRecord[]>(
+              [...bucket.values.keys()].map((value) => [value, []])
+            )
+          }
+        : {
+            ...emptyCofiniteBucket(),
+            excluded: new Set(bucket.excluded)
+          });
+    }
+
+    return result;
+  }
+
   // Annotations describe the members of the set, so none of them apply to
   // the complement
   complement(): JsonValueSet {

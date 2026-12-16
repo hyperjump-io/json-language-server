@@ -110,4 +110,40 @@ describe("JsonValueSet annotations", () => {
     expect(annotationsOf(set.withMemberAnnotations(), "green")).toEqual([]);
     expect(Object.values(typeAnnotations(set)).flat()).toEqual([]);
   });
+
+  test("membershipOnly preserves finite membership without annotations", () => {
+    const original = alternative(values("red"), a)
+      .union(values("green"))
+      .annotate(b);
+
+    const result = original.membershipOnly();
+
+    expect([...result]).toEqual(
+      [...original.complement().complement()]
+    );
+
+    expect(result.hasValue(JSON.stringify("red"))).toBe(true);
+    expect(result.hasValue(JSON.stringify("blue"))).toBe(false);
+    expect(result.getAnnotations(JSON.stringify("red"))).toEqual([]);
+    expect(original.getAnnotations(JSON.stringify("red"))).toContain(a);
+  });
+
+  test("membershipOnly preserves cofinite exclusions without annotations", () => {
+    const original = alternative(
+      strings()
+        .deleteValue(JSON.stringify("excluded"))
+        .addValue(JSON.stringify("named")),
+      a
+    ).annotate(b);
+
+    const result = original.membershipOnly();
+
+    expect([...result]).toEqual(
+      [...original.complement().complement()]
+    );
+
+    expect(result.hasValue(JSON.stringify("excluded"))).toBe(false);
+    expect(result.hasValue(JSON.stringify("named"))).toBe(true);
+    expect(result.getAnnotations(JSON.stringify("named"))).toEqual([]);
+  });
 });

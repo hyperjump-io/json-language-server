@@ -3129,4 +3129,113 @@ describe("PropertyNames completions", () => {
         }
       });
   });
+
+  test("does not suggest a name when properties is false", async () => {
+    const result = await requestNames({
+      properties: { b: false },
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when additionalProperties is false", async () => {
+    const result = await requestNames({
+      properties: { a: {} },
+      additionalProperties: false,
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when patternProperties is false", async () => {
+    const result = await requestNames({
+      patternProperties: { "^b$": false },
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when unevaluatedProperties is false", async () => {
+    const result = await requestNames({
+      properties: { a: {} },
+      unevaluatedProperties: false,
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when an allOf branch forbids it", async () => {
+    const result = await requestNames({
+      allOf: [
+        { propertyNames: { enum: ["a", "b"] } },
+        {
+          properties: { a: {} },
+          additionalProperties: false
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("suggests a name that an unrestricted anyOf alternative allows", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["a", "b"] },
+      anyOf: [
+        {
+          properties: { a: {} },
+          additionalProperties: false
+        },
+        {}
+      ]
+    });
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["a", "b"]);
+  });
+
+  test("preserves names with overlapping value types in object oneOf alternatives", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["kind", "b"] },
+      oneOf: [
+        {
+          properties: {
+            kind: { const: "first" },
+            b: { type: "string" }
+          },
+          required: ["kind"]
+        },
+        {
+          properties: {
+            kind: { const: "second" },
+            b: { type: "string" }
+          },
+          required: ["kind"]
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["b", "kind"]);
+  });
+
+  test("checks name and value constraints within the same alternative", async () => {
+    const result = await requestNames({
+      anyOf: [
+        {
+          propertyNames: { const: "b" },
+          properties: { b: false }
+        },
+        {
+          propertyNames: { const: "a" }
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
 });

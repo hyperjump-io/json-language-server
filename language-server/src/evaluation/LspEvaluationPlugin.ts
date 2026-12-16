@@ -62,6 +62,7 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
   private completions: Completions = Object.create(null);
   private propertyNameCompletions: Completions = Object.create(null);
   private incompleteLocations: Set<string>;
+  private hypotheticalLocations: Set<string>;
   // Incomplete locations by the pointer of their parent so the keywords that
   // apply to an object only look at its own incomplete properties
   private incompleteChildren = new Map<string, [string, string][]>();
@@ -75,8 +76,12 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
   private ownAnnotationRecords: Record<string, Record<string, AnnotationRecord>> = Object.create(null);
   private completionAnnotations = new Map<string, OwnAnnotations>();
 
-  constructor(incompleteLocations: Set<string> = new Set()) {
+  constructor(
+    incompleteLocations: Set<string> = new Set(),
+    hypotheticalLocations: Set<string> = new Set()
+  ) {
     this.incompleteLocations = incompleteLocations;
+    this.hypotheticalLocations = hypotheticalLocations;
     for (const pointer of incompleteLocations) {
       const [parentPointer, propertyName] = splitPointer(pointer);
       let children = this.incompleteChildren.get(parentPointer);
@@ -119,6 +124,23 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
             instance.pointer,
             this.lazyCompletions(keywordValue as string, schemaContext, true)
           );
+
+          const allowedNames = this.lazyCompletions(
+            keywordValue as string,
+            schemaContext
+          );
+
+          for (const [pointer, name] of this.incompleteChildren.get(instance.pointer) ?? []) {
+            if (this.hypotheticalLocations.has(pointer)) {
+              addCompletions(
+                schemaContext.completions!,
+                pointer,
+                lazy(() => allowedNames().hasValue(JSON.stringify(name))
+                  ? JsonValueSet.any()
+                  : new JsonValueSet())
+              );
+            }
+          }
         }
         break;
       }
@@ -329,7 +351,11 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     switch (keywordId) {
       case "https://json-schema.org/keyword/anyOf": {
         const combine = (sets: JsonValueSet[]) => sets.reduce((result, set) => result.union(set));
-        intersectInto(schemaContext.completions!, combineAlternatives(discriminatedValues.map(({ completions }) => completions), combine));
+        intersectInto(schemaContext.completions!, combineAlternatives(
+          discriminatedValues.map(({ completions }) => completions),
+          combine,
+          this.hypotheticalLocations
+        ));
         intersectInto(
           schemaContext.propertyNameCompletions!,
           combineAlternatives(
@@ -341,7 +367,11 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
       }
 
       case "https://json-schema.org/keyword/oneOf": {
-        intersectInto(schemaContext.completions!, combineAlternatives(discriminatedValues.map(({ completions }) => completions), (sets) => JsonValueSet.exclusiveUnion(sets)));
+        intersectInto(schemaContext.completions!, combineAlternatives(
+          discriminatedValues.map(({ completions }) => completions),
+          (sets) => JsonValueSet.exclusiveUnion(sets),
+          this.hypotheticalLocations
+        ));
         // Object alternatives can allow the same property name while
         // remaining mutually exclusive for other reasons.
         intersectInto(
@@ -491,6 +521,12 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
         ])
       };
     }
+  }
+
+  // Whether the collected constraints leave no possible value
+  // for a hypothetical property.
+  forbidsValue(pointer: string): boolean {
+    return this.completions[pointer]?.().isEmpty() ?? false;
   }
 
   getPropertyCompletions(pointer: string) {
@@ -647,9 +683,7 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
         }, new JsonValueSet());
 
         // Use the allowed set only as a membership constraint.
-        // Double complementation preserves membership without
-        // restoring annotations from suppressed alternatives.
-        return suggested.intersect(allowed.complement().complement());
+        return suggested.intersect(allowed.membershipOnly());
       }
 
       case "https://json-schema.org/keyword/not":
@@ -735,10 +769,24 @@ function appendAlternativeAnnotations(target: RecordedAnnotations, alternatives:
 
 // Combines the alternatives' value sets at each location they reach. Their
 // location annotations become conditional like they do for evaluated locations.
-function combineAlternatives(alternatives: Completions[], combine: (sets: JsonValueSet[]) => JsonValueSet): Completions {
+function combineAlternatives(
+  alternatives: Completions[],
+  combine: (sets: JsonValueSet[]) => JsonValueSet,
+  hypotheticalLocations?: Set<string>
+): Completions {
   const byPointer = alternativesByPointer(alternatives);
   const result: Completions = Object.create(null);
   for (const pointer in byPointer) {
+    if (hypotheticalLocations?.has(pointer)) {
+      // Missing constraints leave the hypothetical value unrestricted.
+      // Object-level oneOf alternatives may admit overlapping values.
+      result[pointer] = lazy(() => alternatives
+        .map((alternative) => alternative[pointer]?.() ?? JsonValueSet.any())
+        .reduce((valueSet, set) => valueSet.union(set)));
+
+      continue;
+    }
+
     const lazySets = byPointer[pointer];
     result[pointer] = lazy(() => {
       const sets = lazySets.map((set) => set());
