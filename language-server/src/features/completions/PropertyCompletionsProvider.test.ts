@@ -1,6 +1,7 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { CompletionItem, CompletionItemKind, CompletionItemTag, CompletionRequest, MarkupKind } from "vscode-languageserver";
 import { TestClient } from "../../test/TestClient.ts";
+import { JsonSchema } from "../../services/JsonSchema.ts";
 
 describe("Property completions", () => {
   let client: TestClient;
@@ -2657,7 +2658,17 @@ describe("PropertyNames completions", () => {
     expect(result).toEqual([]);
   });
 
-  test("suppresses propertyNames with deprecationMessage", async () => {
+  test("suggests propertyNames with deprecated true and tags them", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["debug"], deprecated: true }
+    });
+
+    expect(result).toMatchObject([
+      { label: "debug", tags: [CompletionItemTag.Deprecated] }
+    ]);
+  });
+
+  test("suggests propertyNames with a deprecationMessage and documents them", async () => {
     const result = await requestNames({
       propertyNames: {
         enum: ["debug"],
@@ -2665,7 +2676,78 @@ describe("PropertyNames completions", () => {
       }
     });
 
-    expect(result).toEqual([]);
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        tags: [CompletionItemTag.Deprecated],
+        documentation: { kind: MarkupKind.PlainText, value: "Use another name" }
+      }
+    ]);
+  });
+
+  test("suggests propertyNames with only a markdownDeprecationMessage", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        const: "debug",
+        markdownDeprecationMessage: "Use **another name**"
+      }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        tags: [CompletionItemTag.Deprecated],
+        documentation: { kind: MarkupKind.Markdown, value: "Use **another name**" }
+      }
+    ]);
+  });
+
+  test("marks a shared name deprecated only if every admitting alternative deprecates it", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { enum: ["old", "shared", "both"], deprecated: true },
+          { const: "shared" },
+          { const: "both", deprecationMessage: "Use another name" }
+        ]
+      }
+    });
+
+    expect(result.find((item) => item.label === "old")?.tags).toEqual([CompletionItemTag.Deprecated]);
+    expect(result.find((item) => item.label === "both")?.tags).toEqual([CompletionItemTag.Deprecated]);
+    expect(result.find((item) => item.label === "shared")).toBeDefined();
+    expect(result.find((item) => item.label === "shared")?.tags).toBeUndefined();
+  });
+
+  test("keeps deprecation and suppression separate in alternatives", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { const: "shared", deprecated: true, doNotSuggest: true },
+          { const: "shared", deprecated: true }
+        ]
+      }
+    });
+
+    expect(result).toMatchObject([
+      { label: "shared", tags: [CompletionItemTag.Deprecated] }
+    ]);
+  });
+
+  test("preserves existing properties when hypothetical evaluation is unavailable", async () => {
+    const probe = vi.spyOn(JsonSchema.prototype, "evaluateWith").mockResolvedValue(false);
+    try {
+      const result = await requestNames({
+        properties: { ordinary: { type: "string" } },
+        propertyNames: { enum: ["ordinary", "unchecked"], deprecated: true }
+      });
+
+      expect(probe).toHaveBeenCalled();
+      expect(result.map((item) => item.label)).toEqual(["ordinary"]);
+      expect(result[0].tags).toBeUndefined();
+    } finally {
+      probe.mockRestore();
+    }
   });
 
   test("does not suppress unrelated properties", async () => {
@@ -3013,6 +3095,32 @@ describe("PropertyNames completions", () => {
 
     expect(result.map((item) => item.label).sort())
       .toEqual(["shared", "visible"]);
+  });
+
+  test("keeps explicit unsuppressed names when another alternative admits all strings", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { type: "string", doNotSuggest: true },
+          { const: "visible" }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["visible"]);
+  });
+
+  test("determines deprecation separately for names across object alternatives", async () => {
+    const result = await requestNames({
+      anyOf: [
+        { propertyNames: { enum: ["old", "shared"], deprecated: true } },
+        { propertyNames: { const: "shared" } }
+      ]
+    });
+
+    expect(result.find((item) => item.label === "old")?.tags).toEqual([CompletionItemTag.Deprecated]);
+    expect(result.find((item) => item.label === "shared")).toBeDefined();
+    expect(result.find((item) => item.label === "shared")?.tags).toBeUndefined();
   });
 
   test("does not change oneOf exclusivity when suppressing names", async () => {

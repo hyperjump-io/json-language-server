@@ -47,11 +47,7 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
 
       const nameCompletions = new Map(
         [...plugin.getPropertyNameCompletions(instanceLocation)]
-          .filter(({ decidingAnnotations }) => !decidingAnnotations.some(
-            (annotation) => annotation.doNotSuggest()
-              || annotation.deprecationMessage() !== undefined
-              || annotation.markdownDeprecationMessage() !== undefined
-          ))
+          .filter(({ flags }) => !flags.includes("doNotSuggest"))
           .map((completion) => [completion.name, completion] as const)
       );
 
@@ -72,17 +68,18 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           hypotheticalLocations
         );
 
-        if (!await this.jsonSchema.evaluateWith(jsonDocument, probe, result)) {
-          return [];
-        }
-
-        for (const [name, pointer] of candidates) {
-          if (probe.forbidsValue(pointer)) {
-            nameCompletions.delete(name);
-            propertyNames.delete(name);
-          } else {
-            propertyNames.add(name);
+        if (await this.jsonSchema.evaluateWith(jsonDocument, probe, result)) {
+          for (const [name, pointer] of candidates) {
+            if (probe.forbidsValue(pointer)) {
+              nameCompletions.delete(name);
+              propertyNames.delete(name);
+            } else {
+              propertyNames.add(name);
+            }
           }
+        } else {
+          // Preserve ordinary properties, without using unchecked name metadata.
+          nameCompletions.clear();
         }
       }
 
@@ -135,12 +132,17 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           );
         }
 
+        const deprecatedNameAnnotations = nameCompletion?.flags.includes("deprecated")
+          ? nameCompletion.annotations.filter((annotation) => annotation.deprecated())
+          : [];
+
         describeCompletion(
           completionItem,
           plugin.getDescriptiveAnnotations(propertyLocation),
           context.supportsMarkdown,
           annotations,
-          nameDocumentation
+          nameDocumentation,
+          deprecatedNameAnnotations
         );
 
         completionItems.push(completionItem);

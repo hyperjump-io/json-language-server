@@ -53,3 +53,32 @@ const validatedUnknownKeywords = new WeakMap<AnnotationRecord, Map<string, Json 
 // accessors of every vocabulary. A vocabulary's mixin overrides the accessors of
 // the ones it's applied to, so their order matters.
 export class Annotation extends VscodeAnnotation(JsonSchemaAnnotation(BaseAnnotation)) {}
+
+// Flags decide whether a completion is offered or deprecated, rather than
+// describing it. A flag from alternatives is unconditional only if every
+// admitting alternative has it.
+export const flags = ["doNotSuggest", "deprecated"] as const;
+export type AnnotationFlag = typeof flags[number];
+
+export function annotationFlags(records: AnnotationRecord[]): AnnotationFlag[] {
+  return flags.filter((flag) => records.some((record) => new Annotation(record)[flag]()));
+}
+
+export function commonFlags(alternatives: AnnotationFlag[][]): AnnotationFlag[] {
+  return flags.filter((flag) => alternatives.every((alternative) => alternative.includes(flag)));
+}
+
+export function conditionalAnnotations(alternatives: AnnotationRecord[][]): Set<AnnotationRecord> {
+  const common = commonFlags(alternatives.map(annotationFlags));
+  const conditional = new Set<AnnotationRecord>();
+  for (const flag of flags) {
+    if (!common.includes(flag)) {
+      for (const record of alternatives.flat()) {
+        if (new Annotation(record)[flag]()) {
+          conditional.add(record);
+        }
+      }
+    }
+  }
+  return conditional;
+}

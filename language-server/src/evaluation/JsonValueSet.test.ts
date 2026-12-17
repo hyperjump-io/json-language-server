@@ -111,39 +111,86 @@ describe("JsonValueSet annotations", () => {
     expect(Object.values(typeAnnotations(set)).flat()).toEqual([]);
   });
 
-  test("membershipOnly preserves finite membership without annotations", () => {
-    const original = alternative(values("red"), a)
-      .union(values("green"))
-      .annotate(b);
+  const suppressed: AnnotationRecord = { "https://microsoft.com/keyword/doNotSuggest": true };
+  const deprecated: AnnotationRecord = { "https://json-schema.org/keyword/deprecated": true };
+  const both = { ...suppressed, ...deprecated };
+  const deciding = (set: JsonValueSet, value: string) => set.getDecidingFlags(JSON.stringify(value));
 
-    const result = original.membershipOnly();
+  test("recomputes deciding location flags after annotations change", () => {
+    const set = values("shared");
+    expect(deciding(set, "shared")).toEqual([]);
 
-    expect([...result]).toEqual(
-      [...original.complement().complement()]
-    );
+    set.annotate(suppressed);
+    expect(deciding(set, "shared")).toEqual(["doNotSuggest"]);
 
-    expect(result.hasValue(JSON.stringify("red"))).toBe(true);
-    expect(result.hasValue(JSON.stringify("blue"))).toBe(false);
-    expect(result.getAnnotations(JSON.stringify("red"))).toEqual([]);
-    expect(original.getAnnotations(JSON.stringify("red"))).toContain(a);
+    const conditional = set.withConditionalAnnotations(new Set([suppressed]));
+    expect(deciding(conditional, "shared")).toEqual([]);
+    expect(deciding(set, "shared")).toEqual(["doNotSuggest"]);
+
+    conditional.annotate(suppressed);
+    expect(deciding(conditional, "shared")).toEqual(["doNotSuggest"]);
   });
 
-  test("membershipOnly preserves cofinite exclusions without annotations", () => {
-    const original = alternative(
-      strings()
-        .deleteValue(JSON.stringify("excluded"))
-        .addValue(JSON.stringify("named")),
-      a
-    ).annotate(b);
+  test("union decides flags per member, retaining descriptive annotations", () => {
+    const set = alternative(values("hidden", "shared"), suppressed)
+      .union(alternative(values("shared", "deprecated"), deprecated));
 
-    const result = original.membershipOnly();
+    expect(deciding(set, "hidden")).toEqual(["doNotSuggest"]);
+    expect(deciding(set, "shared")).toEqual([]);
+    expect(deciding(set, "deprecated")).toEqual(["deprecated"]);
+    expect(annotationsOf(set, "shared")).toEqual([suppressed, deprecated]);
+    expect(set.hasValue(JSON.stringify("hidden"))).toBe(true);
+  });
 
-    expect([...result]).toEqual(
-      [...original.complement().complement()]
-    );
+  test("union keeps flags independently when one annotation has both", () => {
+    const set = alternative(values("shared"), both)
+      .union(alternative(values("shared"), deprecated));
 
-    expect(result.hasValue(JSON.stringify("excluded"))).toBe(false);
-    expect(result.hasValue(JSON.stringify("named"))).toBe(true);
-    expect(result.getAnnotations(JSON.stringify("named"))).toEqual([]);
+    expect(deciding(set, "shared")).toEqual(["deprecated"]);
+  });
+
+  test("nested unions do not revive a flag made conditional by an inner union", () => {
+    const set = alternative(values("shared"), suppressed)
+      .union(values("shared"))
+      .union(alternative(values("shared"), suppressed));
+
+    expect(deciding(set, "shared")).toEqual([]);
+  });
+
+  test("intersection restores flags required by either constraint", () => {
+    const set = alternative(values("shared"), suppressed)
+      .union(values("shared"))
+      .intersect(alternative(values("shared"), both));
+
+    expect(deciding(set, "shared")).toEqual(["doNotSuggest", "deprecated"]);
+  });
+
+  test("union of finite and cofinite members decides flags only for admitting buckets", () => {
+    const set = alternative(strings().deleteValue(JSON.stringify("excluded")), suppressed)
+      .union(values("shared", "excluded"));
+
+    expect(deciding(set, "shared")).toEqual([]);
+    expect(deciding(set, "excluded")).toEqual([]);
+    expect(deciding(set, "other")).toEqual(["doNotSuggest"]);
+  });
+
+  test("union of cofinite members tracks flags for excluded names", () => {
+    const set = alternative(strings(), suppressed)
+      .union(strings().deleteValue(JSON.stringify("only")));
+
+    expect(deciding(set, "only")).toEqual(["doNotSuggest"]);
+    expect(deciding(set, "shared")).toEqual([]);
+  });
+
+  test("exclusive union retains membership independently of suppression", () => {
+    const set = JsonValueSet.exclusiveUnion([
+      alternative(values("shared", "hidden"), suppressed),
+      values("shared", "visible")
+    ]);
+
+    expect(set.hasValue(JSON.stringify("shared"))).toBe(false);
+    expect(set.hasValue(JSON.stringify("hidden"))).toBe(true);
+    expect(deciding(set, "hidden")).toEqual(["doNotSuggest"]);
+    expect(deciding(set, "visible")).toEqual([]);
   });
 });
