@@ -200,6 +200,51 @@ export class JsonSchema {
     return this.validationCache.get(jsonDocument.uri);
   }
 
+  // Evaluate hypothetical locations without replacing the cached
+  // validation result used by diagnostics and other providers.
+  async evaluateWith(
+    jsonDocument: JsonDocument,
+    plugin: EvaluationPlugin,
+    expected: SchemaEvaluation
+  ): Promise<boolean> {
+    const version = jsonDocument.version;
+    const schemaUri = await this.getSchemaUri(jsonDocument);
+
+    if (!schemaUri) {
+      return false;
+    }
+
+    await this.registry.ready;
+
+    const compiledSchemaPromise = this.getCompiledSchema(schemaUri);
+    const compiledSchema = await compiledSchemaPromise;
+
+    // Avoid combining results from different document versions
+    // or schemas that changed during evaluation.
+    if (
+      this.jsonDocuments.get(jsonDocument.uri) !== jsonDocument
+      || jsonDocument.version !== version
+      || this.validationCache.get(jsonDocument.uri) !== expected
+      || this.compiledSchemaCache.get(schemaUri) !== compiledSchemaPromise
+    ) {
+      return false;
+    }
+
+    const node = jsonDocument.findNodeAtPointer("");
+    if (!node) {
+      return false;
+    }
+
+    const instance = jsonDocument.getNodeValue(node);
+
+    interpret(compiledSchema, Instance.fromJs(instance), {
+      outputFormat: JSE,
+      plugins: [plugin]
+    });
+
+    return true;
+  }
+
   // The identifiers of the schema and every schema it references, directly or indirectly
   async getDependencies(schemaUri: string) {
     // The schema might be a workspace schema that hasn't been registered yet

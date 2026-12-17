@@ -1,4 +1,6 @@
-import type { AnnotationRecord } from "./Annotation.ts";
+import { annotationFlags, commonFlags } from "./Annotation.ts";
+
+import type { AnnotationFlag, AnnotationRecord } from "./Annotation.ts";
 
 export type JsonSchemaType = "string" | "number" | "integer" | "boolean" | "null" | "array" | "object";
 
@@ -17,13 +19,17 @@ export type SetEntry = ValueEntry | TypeEntry;
 // Each bucket tracks the annotations of the members it admits. A finite bucket
 // has annotations per value. A cofinite bucket has annotations for every value
 // it admits, which can be overridden for specific values.
-type FiniteBucket = { kind: "finite"; values: Map<string, AnnotationRecord[]> };
+// Descriptive annotations are retained even when a flag is conditional.
+type MemberAnnotations = { records: AnnotationRecord[]; flags: AnnotationFlag[] };
+const emptyMemberAnnotations: MemberAnnotations = { records: [], flags: [] };
+
+type FiniteBucket = { kind: "finite"; values: Map<string, MemberAnnotations> };
 type CofiniteBucket = {
   kind: "cofinite";
   excluded: Set<string>;
   included: Set<string>;
-  annotations: AnnotationRecord[];
-  valueAnnotations: Map<string, AnnotationRecord[]>;
+  annotations: MemberAnnotations;
+  valueAnnotations: Map<string, MemberAnnotations>;
 };
 type Bucket = FiniteBucket | CofiniteBucket;
 
@@ -44,6 +50,7 @@ export class JsonValueSet {
   // of a parent location they come from applies. They're kept in annotations
   // so they stay in order with the others.
   private conditional = new Set<AnnotationRecord>();
+  private decidingLocationFlags?: AnnotationFlag[];
 
   static any(): JsonValueSet {
     return new JsonValueSet()
@@ -60,13 +67,13 @@ export class JsonValueSet {
     const bucket = this.buckets.get(type);
 
     if (!bucket) {
-      this.buckets.set(type, { kind: "finite", values: new Map([[value, []]]) });
+      this.buckets.set(type, { kind: "finite", values: new Map([[value, emptyMemberAnnotations]]) });
       return this;
     }
 
     if (bucket.kind === "finite") {
       if (!bucket.values.has(value)) {
-        bucket.values.set(value, []);
+        bucket.values.set(value, emptyMemberAnnotations);
       }
     } else {
       bucket.excluded.delete(value);
@@ -160,6 +167,7 @@ export class JsonValueSet {
   annotate(annotation: AnnotationRecord): this {
     this.annotations = mergeAnnotations(this.annotations, [annotation]);
     this.conditional.delete(annotation);
+    this.decidingLocationFlags = undefined;
     return this;
   }
 
@@ -180,12 +188,12 @@ export class JsonValueSet {
     for (const bucket of this.buckets.values()) {
       if (bucket.kind === "finite") {
         for (const annotations of bucket.values.values()) {
-          result = mergeAnnotations(result, annotations);
+          result = mergeAnnotations(result, annotations.records);
         }
       } else {
-        result = mergeAnnotations(result, bucket.annotations);
+        result = mergeAnnotations(result, bucket.annotations.records);
         for (const annotations of bucket.valueAnnotations.values()) {
-          result = mergeAnnotations(result, annotations);
+          result = mergeAnnotations(result, annotations.records);
         }
       }
     }
@@ -196,7 +204,27 @@ export class JsonValueSet {
   // that apply no matter which member the value is aren't included.
   getValueAnnotations(value: string): AnnotationRecord[] {
     const bucket = this.buckets.get(jsonTypeOf(value));
-    return bucket && admits(bucket, value) ? annotationsOf(bucket, value) : [];
+    return bucket && admits(bucket, value) ? annotationsOf(bucket, value).records : [];
+  }
+
+  // Flags that apply to this member regardless of which admitting
+  // alternative supplies it, including unconditional location flags.
+  getDecidingFlags(value: string): readonly AnnotationFlag[] {
+    const bucket = this.buckets.get(jsonTypeOf(value));
+    if (!bucket || !admits(bucket, value)) {
+      return [];
+    }
+    // Location flags are shared by every member. Compute them once for the
+    // set rather than re-reading the same annotations for each suggestion.
+    const locationFlags = this.decidingLocationFlags ??= annotationFlags(this.getLocationAnnotations());
+    const memberFlags = annotationsOf(bucket, value).flags;
+    if (locationFlags.length === 0) {
+      return memberFlags;
+    }
+    if (memberFlags.length === 0) {
+      return locationFlags;
+    }
+    return [...new Set([...locationFlags, ...memberFlags])];
   }
 
   // All the annotations that describe a member of the set, both the
@@ -222,17 +250,21 @@ export class JsonValueSet {
   // anyOf alternative, before combining it with the others.
   withMemberAnnotations(): JsonValueSet {
     const copy = this.clone();
-    const location = this.getLocationAnnotations();
+    const records = this.getLocationAnnotations();
     copy.annotations = [...this.conditional];
+    if (records.length === 0) {
+      return copy;
+    }
+    const location: MemberAnnotations = { records, flags: annotationFlags(records) };
     for (const bucket of copy.buckets.values()) {
       if (bucket.kind === "finite") {
         for (const [value, annotations] of bucket.values) {
-          bucket.values.set(value, mergeAnnotations(annotations, location));
+          bucket.values.set(value, mergeMembers(annotations, location));
         }
       } else {
-        bucket.annotations = mergeAnnotations(bucket.annotations, location);
+        bucket.annotations = mergeMembers(bucket.annotations, location);
         for (const [value, annotations] of bucket.valueAnnotations) {
-          bucket.valueAnnotations.set(value, mergeAnnotations(annotations, location));
+          bucket.valueAnnotations.set(value, mergeMembers(annotations, location));
         }
       }
     }
@@ -304,7 +336,7 @@ export class JsonValueSet {
         const [background] = cofiniteBuckets;
         const excluded = new Set<string>();
         const included = new Set<string>();
-        const valueAnnotations = new Map<string, AnnotationRecord[]>();
+        const valueAnnotations = new Map<string, MemberAnnotations>();
         for (const v of named) {
           const admitting = admittingBuckets(v);
           if (admitting.length !== 1) {
@@ -321,7 +353,7 @@ export class JsonValueSet {
         }
         result.buckets.set(type, { kind: "cofinite", excluded, included, annotations: background.annotations, valueAnnotations });
       } else {
-        const values = new Map<string, AnnotationRecord[]>();
+        const values = new Map<string, MemberAnnotations>();
         for (const v of named) {
           const admitting = admittingBuckets(v);
           if (admitting.length === 1) {
@@ -358,26 +390,26 @@ export class JsonValueSet {
             included.add(v);
           }
         }
-        const valueAnnotations = new Map<string, AnnotationRecord[]>();
+        const valueAnnotations = new Map<string, MemberAnnotations>();
         for (const v of [...a.valueAnnotations.keys(), ...b.valueAnnotations.keys()]) {
           if (!excluded.has(v)) {
-            valueAnnotations.set(v, mergeAnnotations(annotationsOf(a, v), annotationsOf(b, v)));
+            valueAnnotations.set(v, mergeMembers(annotationsOf(a, v), annotationsOf(b, v)));
           }
         }
         result.buckets.set(type, {
           kind: "cofinite",
           excluded,
           included,
-          annotations: mergeAnnotations(a.annotations, b.annotations),
+          annotations: mergeMembers(a.annotations, b.annotations),
           valueAnnotations
         });
       } else {
         const finite = a.kind === "finite" ? a : (b as FiniteBucket);
         const other = a.kind === "finite" ? b : a;
-        const values = new Map<string, AnnotationRecord[]>();
+        const values = new Map<string, MemberAnnotations>();
         for (const v of finite.values.keys()) {
           if (admits(other, v)) {
-            values.set(v, mergeAnnotations(annotationsOf(a, v), annotationsOf(b, v)));
+            values.set(v, mergeMembers(annotationsOf(a, v), annotationsOf(b, v)));
           }
         }
         if (values.size) {
@@ -413,13 +445,18 @@ export class JsonValueSet {
         continue;
       }
 
-      const annotationsOfUnion = (v: string) => mergeAnnotations(
-        admits(a, v) ? annotationsOf(a, v) : [],
-        admits(b, v) ? annotationsOf(b, v) : []
-      );
+      const annotationsOfUnion = (v: string) => {
+        if (!admits(a, v)) {
+          return annotationsOf(b, v);
+        }
+        if (!admits(b, v)) {
+          return annotationsOf(a, v);
+        }
+        return mergeAlternatives(annotationsOf(a, v), annotationsOf(b, v));
+      };
 
       if (a.kind === "finite" && b.kind === "finite") {
-        const values = new Map<string, AnnotationRecord[]>();
+        const values = new Map<string, MemberAnnotations>();
         for (const v of [...a.values.keys(), ...b.values.keys()]) {
           values.set(v, annotationsOfUnion(v));
         }
@@ -439,7 +476,7 @@ export class JsonValueSet {
           }
         }
         // Values excluded from only one side are admitted by only the other
-        const valueAnnotations = new Map<string, AnnotationRecord[]>();
+        const valueAnnotations = new Map<string, MemberAnnotations>();
         for (const v of [...a.excluded, ...b.excluded, ...a.valueAnnotations.keys(), ...b.valueAnnotations.keys()]) {
           if (!excluded.has(v)) {
             valueAnnotations.set(v, annotationsOfUnion(v));
@@ -449,7 +486,7 @@ export class JsonValueSet {
           kind: "cofinite",
           excluded,
           included,
-          annotations: mergeAnnotations(a.annotations, b.annotations),
+          annotations: mergeAlternatives(a.annotations, b.annotations),
           valueAnnotations
         });
       } else {
@@ -465,7 +502,7 @@ export class JsonValueSet {
         for (const v of finite.values.keys()) {
           included.add(v);
         }
-        const valueAnnotations = new Map<string, AnnotationRecord[]>();
+        const valueAnnotations = new Map<string, MemberAnnotations>();
         for (const v of [...finite.values.keys(), ...co.valueAnnotations.keys()]) {
           if (!excluded.has(v)) {
             valueAnnotations.set(v, annotationsOfUnion(v));
@@ -488,10 +525,10 @@ export class JsonValueSet {
       const domain = CLOSED_DOMAINS[type];
 
       if (domain) {
-        const complementValues = new Map<string, AnnotationRecord[]>();
+        const complementValues = new Map<string, MemberAnnotations>();
         for (const value of domain) {
           if (!bucket || !admits(bucket, value)) {
-            complementValues.set(value, []);
+            complementValues.set(value, emptyMemberAnnotations);
           }
         }
         if (complementValues.size > 0) {
@@ -505,7 +542,7 @@ export class JsonValueSet {
       } else if (bucket.kind === "finite") {
         result.buckets.set(type, { ...emptyCofiniteBucket(), excluded: new Set(bucket.values.keys()) });
       } else if (bucket.excluded.size > 0) {
-        result.buckets.set(type, { kind: "finite", values: new Map([...bucket.excluded].map((value) => [value, []])) });
+        result.buckets.set(type, { kind: "finite", values: new Map([...bucket.excluded].map((value) => [value, emptyMemberAnnotations])) });
       }
     }
 
@@ -524,22 +561,22 @@ export class JsonValueSet {
 
       if (bucket.kind === "finite") {
         for (const [value, annotations] of bucket.values) {
-          yield { kind: "value", value, annotations };
+          yield { kind: "value", value, annotations: annotations.records };
         }
       } else if (type === "number" && mergeNumber) {
         const integerBucket = this.buckets.get("integer") as CofiniteBucket;
         const included = new Set([...integerBucket.included, ...bucket.included]);
-        const annotations = mergeAnnotations(integerBucket.annotations, bucket.annotations);
+        const annotations = mergeAnnotations(integerBucket.annotations.records, bucket.annotations.records);
         yield { kind: "type", type: "number", excluded: [], included: [...included], annotations };
       } else {
-        yield { kind: "type", type, excluded: [...bucket.excluded], included: [...bucket.included], annotations: bucket.annotations };
+        yield { kind: "type", type, excluded: [...bucket.excluded], included: [...bucket.included], annotations: bucket.annotations.records };
       }
     }
   }
 }
 
 function emptyCofiniteBucket(): CofiniteBucket {
-  return { kind: "cofinite", excluded: new Set(), included: new Set(), annotations: [], valueAnnotations: new Map() };
+  return { kind: "cofinite", excluded: new Set(), included: new Set(), annotations: emptyMemberAnnotations, valueAnnotations: new Map() };
 }
 
 function cloneBucket(bucket: Bucket): Bucket {
@@ -558,10 +595,36 @@ function admits(bucket: Bucket, value: string): boolean {
   return bucket.kind === "finite" ? bucket.values.has(value) : !bucket.excluded.has(value);
 }
 
-function annotationsOf(bucket: Bucket, value: string): AnnotationRecord[] {
+function annotationsOf(bucket: Bucket, value: string): MemberAnnotations {
   return bucket.kind === "finite"
-    ? bucket.values.get(value) ?? []
+    ? bucket.values.get(value) ?? emptyMemberAnnotations
     : bucket.valueAnnotations.get(value) ?? bucket.annotations;
+}
+
+// Both constraints apply to a member of an intersection.
+function mergeMembers(a: MemberAnnotations, b: MemberAnnotations): MemberAnnotations {
+  if (a.records.length === 0 || a === b) {
+    return b;
+  }
+  if (b.records.length === 0) {
+    return a;
+  }
+  return {
+    records: mergeAnnotations(a.records, b.records),
+    flags: [...new Set([...a.flags, ...b.flags])]
+  };
+}
+
+// Both alternatives admit the member. Keep their descriptions, but only
+// flags shared by every admitting alternative may decide its suggestion.
+function mergeAlternatives(a: MemberAnnotations, b: MemberAnnotations): MemberAnnotations {
+  if (a === b) {
+    return a;
+  }
+  return {
+    records: mergeAnnotations(a.records, b.records),
+    flags: commonFlags([a.flags, b.flags])
+  };
 }
 
 // Sets built from the same schema share annotation objects, so they're

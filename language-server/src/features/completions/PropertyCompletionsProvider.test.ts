@@ -1,6 +1,7 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { CompletionItem, CompletionItemKind, CompletionItemTag, CompletionRequest, MarkupKind } from "vscode-languageserver";
 import { TestClient } from "../../test/TestClient.ts";
+import { JsonSchema } from "../../services/JsonSchema.ts";
 
 describe("Property completions", () => {
   let client: TestClient;
@@ -2515,5 +2516,834 @@ describe("Property completions for clients that don't support markdown", () => {
 
     expect(completions).toHaveLength(1);
     expect(completions[0]).not.toHaveProperty("documentation");
+  });
+});
+
+describe("PropertyNames completions", () => {
+  let client: TestClient;
+
+  beforeEach(async () => {
+    client = new TestClient();
+    await client.start();
+  });
+
+  afterEach(async () => {
+    await client.stop();
+  });
+
+  const requestNames = async (
+    objectSchema: Record<string, unknown>,
+    existing: Record<string, unknown> = {},
+    dialect = "https://json-schema.org/draft/2020-12/schema"
+  ) => {
+    const schemaUri = await client.writeDocument(
+      "schema.json",
+      JSON.stringify({
+        $schema: dialect,
+        type: "object",
+        properties: {
+          value: objectSchema
+        }
+      })
+    );
+
+    const lines = [
+      "{",
+      "  \"$schema\": " + JSON.stringify(schemaUri) + ",",
+      "  \"value\": {",
+      ...Object.entries(existing).map(
+        ([name, value]) => "    " + JSON.stringify(name) + ": "
+          + JSON.stringify(value) + ","
+      ),
+      "    \"\""
+    ];
+
+    const position = {
+      line: lines.length - 1,
+      character: 5
+    };
+
+    lines.push("  }", "}");
+
+    await client.writeDocument(
+      "instance.json",
+      lines.join("\n")
+    );
+
+    const uri = await client.openDocument("instance.json");
+
+    const result = await client.sendRequest(
+      CompletionRequest.type,
+      {
+        textDocument: { uri },
+        position
+      }
+    );
+
+    expect(Array.isArray(result)).toBe(true);
+
+    return result as CompletionItem[];
+  };
+
+  test("suggests names from propertyNames enum", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug", "info", "error"]
+      }
+    });
+
+    expect(result.map((item) => item.label).sort()).toEqual(
+      ["debug", "error", "info"]
+    );
+  });
+
+  test("suggests a propertyNames const", async () => {
+    const result = await requestNames({
+      propertyNames: { const: "debug" }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        kind: CompletionItemKind.Property,
+        textEdit: { newText: "\"debug\": " }
+      }
+    ]);
+  });
+
+  test("does not suggest existing property names", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug", "info"]
+      }
+    }, { debug: true });
+
+    expect(result.map((item) => item.label)).toEqual(["info"]);
+  });
+
+  test("combines properties and propertyNames without duplicates", async () => {
+    const result = await requestNames({
+      properties: {
+        debug: { type: "boolean" },
+        explicit: { type: "string" }
+      },
+      propertyNames: {
+        enum: ["debug", "info", "explicit"]
+      }
+    });
+
+    expect(result.map((item) => item.label).sort()).toEqual(
+      ["debug", "explicit", "info"]
+    );
+  });
+
+  test("only suggests string enum members", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug", 42, true, null, {}, []]
+      }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["debug"]);
+  });
+
+  test("suppresses propertyNames with doNotSuggest", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug", "info"],
+        doNotSuggest: true
+      }
+    });
+
+    expect(result).toEqual([]);
+  });
+
+  test("suggests propertyNames with deprecated true and tags them", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["debug"], deprecated: true }
+    });
+
+    expect(result).toMatchObject([
+      { label: "debug", tags: [CompletionItemTag.Deprecated] }
+    ]);
+  });
+
+  test("suggests propertyNames with a deprecationMessage and documents them", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug"],
+        deprecationMessage: "Use another name"
+      }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        tags: [CompletionItemTag.Deprecated],
+        documentation: { kind: MarkupKind.PlainText, value: "Use another name" }
+      }
+    ]);
+  });
+
+  test("suggests propertyNames with only a markdownDeprecationMessage", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        const: "debug",
+        markdownDeprecationMessage: "Use **another name**"
+      }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        tags: [CompletionItemTag.Deprecated],
+        documentation: { kind: MarkupKind.Markdown, value: "Use **another name**" }
+      }
+    ]);
+  });
+
+  test("marks a shared name deprecated only if every admitting alternative deprecates it", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { enum: ["old", "shared", "both"], deprecated: true },
+          { const: "shared" },
+          { const: "both", deprecationMessage: "Use another name" }
+        ]
+      }
+    });
+
+    expect(result.find((item) => item.label === "old")?.tags).toEqual([CompletionItemTag.Deprecated]);
+    expect(result.find((item) => item.label === "both")?.tags).toEqual([CompletionItemTag.Deprecated]);
+    expect(result.find((item) => item.label === "shared")).toBeDefined();
+    expect(result.find((item) => item.label === "shared")?.tags).toBeUndefined();
+  });
+
+  test("keeps deprecation and suppression separate in alternatives", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { const: "shared", deprecated: true, doNotSuggest: true },
+          { const: "shared", deprecated: true }
+        ]
+      }
+    });
+
+    expect(result).toMatchObject([
+      { label: "shared", tags: [CompletionItemTag.Deprecated] }
+    ]);
+  });
+
+  test("preserves existing properties when hypothetical evaluation is unavailable", async () => {
+    const probe = vi.spyOn(JsonSchema.prototype, "evaluateWith").mockResolvedValue(false);
+    try {
+      const result = await requestNames({
+        properties: { ordinary: { type: "string" } },
+        propertyNames: { enum: ["ordinary", "unchecked"], deprecated: true }
+      });
+
+      expect(probe).toHaveBeenCalled();
+      expect(result.map((item) => item.label)).toEqual(["ordinary"]);
+      expect(result[0].tags).toBeUndefined();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  test("does not suppress unrelated properties", async () => {
+    const result = await requestNames({
+      properties: {
+        visible: { type: "string" }
+      },
+      propertyNames: {
+        enum: ["hidden", "visible"],
+        doNotSuggest: true
+      }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["visible"]);
+  });
+
+  test("does not invent names for pattern constraints", async () => {
+    const result = await requestNames({
+      propertyNames: { pattern: "^[a-z]+$" }
+    });
+
+    expect(result).toEqual([]);
+  });
+
+  test("does not invent names for maxLength constraints", async () => {
+    const result = await requestNames({
+      propertyNames: { maxLength: 5 }
+    });
+
+    expect(result).toEqual([]);
+  });
+
+  test("resolves propertyNames through a reference", async () => {
+    const result = await requestNames({
+      $defs: {
+        names: { enum: ["debug", "info"] }
+      },
+      propertyNames: {
+        $ref: "#/properties/value/$defs/names"
+      }
+    });
+
+    expect(result.map((item) => item.label).sort()).toEqual(
+      ["debug", "info"]
+    );
+  });
+
+  test("combines finite propertyNames alternatives", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { const: "debug" },
+          { const: "info" }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label).sort()).toEqual(
+      ["debug", "info"]
+    );
+  });
+
+  test("intersects propertyNames constraints", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        allOf: [
+          { enum: ["debug", "info"] },
+          { enum: ["info", "error"] }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["info"]);
+  });
+
+  test("escapes property names when inserting JSON", async () => {
+    const name = "a\"b";
+
+    const result = await requestNames({
+      propertyNames: { const: name }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: name,
+        textEdit: {
+          newText: JSON.stringify(name) + ": "
+        }
+      }
+    ]);
+  });
+
+  test("describes property names using enumDescriptions", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug", "info"],
+        enumDescriptions: [
+          "Enable debug logging",
+          "Enable informational logging"
+        ]
+      }
+    });
+
+    expect(result.find((item) => item.label === "debug"))
+      .toMatchObject({
+        documentation: {
+          kind: MarkupKind.PlainText,
+          value: "Enable debug logging"
+        }
+      });
+
+    expect(result.find((item) => item.label === "info"))
+      .toMatchObject({
+        documentation: {
+          kind: MarkupKind.PlainText,
+          value: "Enable informational logging"
+        }
+      });
+  });
+
+  test("falls back to propertyNames description", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        const: "debug",
+        description: "A supported logging level"
+      }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        documentation: {
+          kind: MarkupKind.PlainText,
+          value: "A supported logging level"
+        }
+      }
+    ]);
+  });
+
+  test("prefers markdown enum descriptions", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug"],
+        enumDescriptions: ["Debug logging"],
+        markdownEnumDescriptions: ["**Debug logging**"]
+      }
+    });
+
+    expect(result).toMatchObject([
+      {
+        label: "debug",
+        documentation: {
+          kind: MarkupKind.Markdown,
+          value: "**Debug logging**"
+        }
+      }
+    ]);
+  });
+
+  test("keeps nested propertyNames suggestions separate", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["root", "nested"]
+      },
+      properties: {
+        nested: {
+          propertyNames: {
+            enum: ["child"]
+          }
+        }
+      }
+    }, { nested: {} });
+
+    expect(result.map((item) => item.label)).toEqual(["root"]);
+  });
+
+  test("intersects propertyNames across object allOf branches", async () => {
+    const result = await requestNames({
+      allOf: [
+        {
+          propertyNames: {
+            enum: ["debug", "info"]
+          }
+        },
+        {
+          propertyNames: {
+            enum: ["info", "error"]
+          }
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["info"]);
+  });
+
+  test("preserves shared names across object oneOf branches", async () => {
+    const result = await requestNames({
+      oneOf: [
+        {
+          propertyNames: {
+            enum: ["shared", "alpha"]
+          },
+          required: ["alpha"]
+        },
+        {
+          propertyNames: {
+            enum: ["shared", "beta"]
+          },
+          required: ["beta"]
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label).sort()).toEqual(
+      ["alpha", "beta", "shared"]
+    );
+  });
+
+  test("keeps property name suppression scoped to its alternative", async () => {
+    const result = await requestNames({
+      anyOf: [
+        {
+          propertyNames: {
+            const: "hidden",
+            doNotSuggest: true
+          }
+        },
+        {
+          propertyNames: {
+            const: "visible"
+          }
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["visible"]);
+  });
+
+  test("does not use property name candidates as property values", async () => {
+    const schemaUri = await client.writeDocument(
+      "schema.json",
+      JSON.stringify({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        properties: {
+          value: {
+            propertyNames: {
+              enum: ["debug", "info"]
+            },
+            additionalProperties: {
+              enum: [true, false]
+            }
+          }
+        }
+      })
+    );
+
+    const valueLine = "  " + JSON.stringify("value")
+      + ": { " + JSON.stringify("debug") + ": "
+      + JSON.stringify("") + " }";
+
+    const instanceText = [
+      "{",
+      "  " + JSON.stringify("$schema") + ": "
+      + JSON.stringify(schemaUri) + ",",
+      valueLine,
+      "}"
+    ].join("\n");
+
+    await client.writeDocument("instance.json", instanceText);
+    const uri = await client.openDocument("instance.json");
+
+    const result = await client.sendRequest(
+      CompletionRequest.type,
+      {
+        textDocument: { uri },
+        position: {
+          line: 2,
+          character: valueLine.lastIndexOf(JSON.stringify("")) + 1
+        }
+      }
+    );
+
+    expect(Array.isArray(result)).toBe(true);
+
+    expect(
+      (result as CompletionItem[]).map((item) => item.label).sort()
+    ).toEqual(["false", "true"]);
+  });
+
+  test("suggests a shared name offered by an unsuppressed object alternative", async () => {
+    const result = await requestNames({
+      anyOf: [
+        {
+          propertyNames: {
+            const: "shared",
+            doNotSuggest: true
+          }
+        },
+        {
+          propertyNames: {
+            const: "shared"
+          }
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["shared"]);
+  });
+
+  test("suppresses a shared name when every offering alternative suppresses it", async () => {
+    const result = await requestNames({
+      anyOf: [
+        {
+          propertyNames: {
+            const: "shared",
+            doNotSuggest: true
+          }
+        },
+        {
+          propertyNames: {
+            const: "shared",
+            doNotSuggest: true
+          }
+        }
+      ]
+    });
+
+    expect(result).toEqual([]);
+  });
+
+  test("preserves unsuppressed names inside propertyNames anyOf", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          {
+            enum: ["hidden", "shared"],
+            doNotSuggest: true
+          },
+          {
+            enum: ["visible", "shared"]
+          }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["shared", "visible"]);
+  });
+
+  test("keeps explicit unsuppressed names when another alternative admits all strings", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        anyOf: [
+          { type: "string", doNotSuggest: true },
+          { const: "visible" }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["visible"]);
+  });
+
+  test("determines deprecation separately for names across object alternatives", async () => {
+    const result = await requestNames({
+      anyOf: [
+        { propertyNames: { enum: ["old", "shared"], deprecated: true } },
+        { propertyNames: { const: "shared" } }
+      ]
+    });
+
+    expect(result.find((item) => item.label === "old")?.tags).toEqual([CompletionItemTag.Deprecated]);
+    expect(result.find((item) => item.label === "shared")).toBeDefined();
+    expect(result.find((item) => item.label === "shared")?.tags).toBeUndefined();
+  });
+
+  test("does not change oneOf exclusivity when suppressing names", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        oneOf: [
+          {
+            const: "shared",
+            doNotSuggest: true
+          },
+          {
+            enum: ["shared", "visible"]
+          }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["visible"]);
+  });
+
+  test("suppresses names through propertyNames allOf", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        allOf: [
+          {
+            enum: ["debug", "info"]
+          },
+          {
+            doNotSuggest: true
+          }
+        ]
+      }
+    });
+
+    expect(result).toEqual([]);
+  });
+
+  test("supports propertyNames in draft-06", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        enum: ["debug", "info"]
+      }
+    }, {}, "http://json-schema.org/draft-06/schema#");
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["debug", "info"]);
+  });
+
+  test("supports propertyNames in draft-07", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        const: "debug"
+      }
+    }, {}, "http://json-schema.org/draft-07/schema#");
+
+    expect(result.map((item) => item.label)).toEqual(["debug"]);
+  });
+
+  test("preserves unsuppressed names in nested alternatives", async () => {
+    const result = await requestNames({
+      propertyNames: {
+        oneOf: [
+          {
+            anyOf: [
+              {
+                const: "shared",
+                doNotSuggest: true
+              },
+              {
+                const: "shared"
+              }
+            ]
+          },
+          {
+            const: "other"
+          }
+        ]
+      }
+    });
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["other", "shared"]);
+  });
+
+  test("keeps property name descriptions scoped to their alternatives", async () => {
+    const result = await requestNames({
+      anyOf: [
+        {
+          propertyNames: {
+            const: "debug",
+            description: "Debug logging"
+          }
+        },
+        {
+          propertyNames: {
+            const: "info",
+            description: "Informational logging"
+          }
+        }
+      ]
+    });
+
+    expect(result.find((item) => item.label === "debug"))
+      .toMatchObject({
+        documentation: {
+          value: "Debug logging"
+        }
+      });
+
+    expect(result.find((item) => item.label === "info"))
+      .toMatchObject({
+        documentation: {
+          value: "Informational logging"
+        }
+      });
+  });
+
+  test("does not suggest a name when properties is false", async () => {
+    const result = await requestNames({
+      properties: { b: false },
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when additionalProperties is false", async () => {
+    const result = await requestNames({
+      properties: { a: {} },
+      additionalProperties: false,
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when patternProperties is false", async () => {
+    const result = await requestNames({
+      patternProperties: { "^b$": false },
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when unevaluatedProperties is false", async () => {
+    const result = await requestNames({
+      properties: { a: {} },
+      unevaluatedProperties: false,
+      propertyNames: { enum: ["a", "b"] }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("does not suggest a name when an allOf branch forbids it", async () => {
+    const result = await requestNames({
+      allOf: [
+        { propertyNames: { enum: ["a", "b"] } },
+        {
+          properties: { a: {} },
+          additionalProperties: false
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
+  });
+
+  test("suggests a name that an unrestricted anyOf alternative allows", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["a", "b"] },
+      anyOf: [
+        {
+          properties: { a: {} },
+          additionalProperties: false
+        },
+        {}
+      ]
+    });
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["a", "b"]);
+  });
+
+  test("preserves names with overlapping value types in object oneOf alternatives", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["kind", "b"] },
+      oneOf: [
+        {
+          properties: {
+            kind: { const: "first" },
+            b: { type: "string" }
+          },
+          required: ["kind"]
+        },
+        {
+          properties: {
+            kind: { const: "second" },
+            b: { type: "string" }
+          },
+          required: ["kind"]
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label).sort())
+      .toEqual(["b", "kind"]);
+  });
+
+  test("checks name and value constraints within the same alternative", async () => {
+    const result = await requestNames({
+      anyOf: [
+        {
+          propertyNames: { const: "b" },
+          properties: { b: false }
+        },
+        {
+          propertyNames: { const: "a" }
+        }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["a"]);
   });
 });
