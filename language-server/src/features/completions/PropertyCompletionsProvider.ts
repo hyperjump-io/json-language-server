@@ -71,7 +71,16 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
         // A property is deprecated only by the annotations that apply no matter
         // what its value is. It's also described by the ones that only apply if
         // a parent's alternative does.
-        describeCompletion(completionItem, plugin.getDescriptiveAnnotations(propertyLocation), context.supportsMarkdown, annotations);
+        const descriptiveAnnotations = plugin.getDescriptiveAnnotations(propertyLocation);
+        describeCompletion(completionItem, descriptiveAnnotations, context.supportsMarkdown, annotations);
+
+        for (const annotation of descriptiveAnnotations) {
+          const detail = annotation.completionDetail();
+          if (detail !== undefined) {
+            completionItem.detail = detail;
+            break;
+          }
+        }
 
         completionItems.push(completionItem);
       }
