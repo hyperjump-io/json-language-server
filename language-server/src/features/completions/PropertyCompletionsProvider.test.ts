@@ -1940,6 +1940,117 @@ describe("Property completions", () => {
     });
   });
 
+  describe("completionDetail", () => {
+    beforeEach(async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "properties": {
+              "name": { "type": "string", "completionDetail": "The user's name" },
+              "age": { "type": "integer" },
+              "invalid": { "type": "string", "completionDetail": 42 }
+            }
+          }
+        }
+      }`);
+
+      await client.writeDocument("instance.json", `{
+        "$schema": "${fixtureSchemaUri}",
+        "value": {
+          ""
+        }
+      }`);
+    });
+
+    test("a property completion includes completionDetail as its detail", async () => {
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name", detail: "The user's name" },
+        { label: "age" },
+        { label: "invalid" }
+      ]);
+      expect(completions[1].detail).toBeUndefined();
+      expect(completions[2].detail).toBeUndefined();
+    });
+
+    test("completionDetail works through $ref and allOf", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "value": {
+            "properties": {
+              "foo": { "$ref": "#/$defs/property" },
+              "bar": { "allOf": [{ "$ref": "#/$defs/property" }] }
+            }
+          }
+        },
+        "$defs": {
+          "property": { "completionDetail": "A property" }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "foo", detail: "A property" },
+        { label: "bar", detail: "A property" }
+      ]);
+    });
+
+    test("completionDetail from a dialect that includes the vscode vocabulary", async () => {
+      await client.writeDocument("meta-schema.json", `{
+        "$id": "https://example.com/dialect/vscode",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$vocabulary": {
+          "https://json-schema.org/draft/2020-12/vocab/core": true,
+          "https://json-schema.org/draft/2020-12/vocab/applicator": true,
+          "https://json-schema.org/draft/2020-12/vocab/validation": true,
+          "https://microsoft.com/vocab/vscode": true
+        },
+        "$dynamicAnchor": "meta",
+        "allOf": [
+          { "$ref": "https://json-schema.org/draft/2020-12/schema" },
+          { "$ref": "https://microsoft.com/meta/vscode" }
+        ]
+      }`);
+
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://example.com/dialect/vscode",
+        "type": "object",
+        "properties": {
+          "value": {
+            "properties": {
+              "name": { "type": "string", "completionDetail": "The user's name" }
+            }
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name", detail: "The user's name" }
+      ]);
+    });
+  });
+
   describe("doNotSuggest", () => {
     beforeEach(async () => {
       fixtureSchemaUri = await client.writeDocument("schema.json", `{
