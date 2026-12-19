@@ -7,7 +7,6 @@
   "scripts": {
     "lint": "oxlint src",
     "test": "vitest run",
-    "coverage": "vitest run --coverage",
     "type-check": "tsc --noEmit"
   },
   "contributors": [
