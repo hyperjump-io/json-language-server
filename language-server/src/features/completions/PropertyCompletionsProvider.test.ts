@@ -2049,6 +2049,45 @@ describe("Property completions", () => {
         { label: "name", detail: "The user's name" }
       ]);
     });
+
+    test("completionDetail that isn't a string is ignored in a dialect that doesn't include the vscode meta-schema", async () => {
+      await client.writeDocument("meta-schema.json", `{
+        "$id": "https://example.com/dialect/vscode-vocabulary-only",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$vocabulary": {
+          "https://json-schema.org/draft/2020-12/vocab/core": true,
+          "https://json-schema.org/draft/2020-12/vocab/applicator": true,
+          "https://json-schema.org/draft/2020-12/vocab/validation": true,
+          "https://microsoft.com/vocab/vscode": true
+        },
+        "$dynamicAnchor": "meta"
+      }`);
+
+      fixtureSchemaUri = await client.writeDocument("schema.json", `{
+        "$schema": "https://example.com/dialect/vscode-vocabulary-only",
+        "type": "object",
+        "properties": {
+          "value": {
+            "properties": {
+              "name": { "type": "string", "completionDetail": "The user's name" },
+              "invalid": { "type": "string", "completionDetail": 42 }
+            }
+          }
+        }
+      }`);
+      const uri = await client.openDocument("instance.json");
+
+      const completions = await client.sendRequest(CompletionRequest.type, {
+        textDocument: { uri },
+        position: { line: 3, character: 11 }
+      }) as CompletionItem[];
+
+      expect(completions).toMatchObject([
+        { label: "name", detail: "The user's name" },
+        { label: "invalid" }
+      ]);
+      expect(completions[1].detail).toBeUndefined();
+    });
   });
 
   describe("doNotSuggest", () => {

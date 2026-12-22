@@ -32,8 +32,9 @@ export const VscodeAnnotation = <T extends Constructor<Extended>>(Base: T) => cl
   }
 
   completionDetail(): string | undefined {
-    return (this.keywords["https://microsoft.com/keyword/completionDetail"]
-      ?? this.unknownKeyword("completionDetail", `${metaSchemaUri}#/properties/completionDetail`, ast)) as string | undefined;
+    const detail = this.keywords["https://microsoft.com/keyword/completionDetail"]
+      ?? this.unknownKeyword("completionDetail", `${metaSchemaUri}#/properties/completionDetail`, ast);
+    return typeof detail === "string" ? detail : undefined;
   }
 
   // A deprecation message deprecates on its own, without the deprecated keyword
