@@ -58,6 +58,12 @@ export const VscodeAnnotation = <T extends Constructor<Extended>>(Base: T) => cl
       ?? []) as DefaultSnippet[];
   }
 
+  suggestSortText(): string | undefined {
+    const value = this.keywords["https://microsoft.com/keyword/suggestSortText"]
+      ?? this.unknownKeyword("suggestSortText", `${metaSchemaUri}#/properties/suggestSortText`, ast);
+    return typeof value === "string" ? value : undefined;
+  }
+
   doNotSuggest(): boolean {
     return ((this.keywords["https://microsoft.com/keyword/doNotSuggest"]
       ?? this.unknownKeyword("doNotSuggest", `${metaSchemaUri}#/properties/doNotSuggest`, ast)) === true);

@@ -68,6 +68,15 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           command: { title: "Suggest", command: "editor.action.triggerSuggest" }
         };
 
+        // Only use a single unconditional sort annotation. Leave precedence
+        // between multiple annotations unspecified.
+        const sortTexts = annotations
+          .map((annotation) => annotation.suggestSortText())
+          .filter((sortText) => sortText !== undefined);
+        if (sortTexts.length === 1) {
+          completionItem.sortText = sortTexts[0];
+        }
+
         // A property is deprecated only by the annotations that apply no matter
         // what its value is. It's also described by the ones that only apply if
         // a parent's alternative does.
