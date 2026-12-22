@@ -1940,6 +1940,50 @@ describe("Property completions", () => {
     });
   });
 
+  test("uses string sort keys on visible properties, including through $ref", async () => {
+    fixtureSchemaUri = await client.writeDocument("schema.json", `{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$defs": { "sortable": { "suggestSortText": "10" } },
+      "properties": {
+        "value": {
+          "properties": {
+            "alpha": { "suggestSortText": "20" },
+            "zulu": { "$ref": "#/$defs/sortable" },
+            "empty": { "suggestSortText": "" },
+            "plain": {},
+            "invalid": { "suggestSortText": 5 },
+            "ambiguous": { "allOf": [{ "suggestSortText": "20" }, { "suggestSortText": "10" }] },
+            "hidden": { "suggestSortText": "00", "doNotSuggest": true }
+          }
+        }
+      }
+    }`);
+    await client.writeDocument("instance.json", `{
+      "$schema": "${fixtureSchemaUri}",
+      "value": {
+        ""
+      }
+    }`);
+
+    const uri = await client.openDocument("instance.json");
+    const completions = await client.sendRequest(CompletionRequest.type, {
+      textDocument: { uri },
+      position: { line: 3, character: 9 }
+    }) as CompletionItem[];
+
+    expect(completions).toMatchObject([
+      { label: "alpha", sortText: "20" },
+      { label: "zulu", sortText: "10" },
+      { label: "empty", sortText: "" },
+      { label: "plain" },
+      { label: "invalid" },
+      { label: "ambiguous" }
+    ]);
+    expect(completions[3]).not.toHaveProperty("sortText");
+    expect(completions[4]).not.toHaveProperty("sortText");
+    expect(completions[5]).not.toHaveProperty("sortText");
+  });
+
   describe("doNotSuggest", () => {
     beforeEach(async () => {
       fixtureSchemaUri = await client.writeDocument("schema.json", `{
@@ -2060,7 +2104,7 @@ describe("Property completions", () => {
       ]);
     });
 
-    test("doNotSuggest from a dialect that includes the vscode vocabulary", async () => {
+    test("doNotSuggest and suggestSortText from a dialect that includes the vscode vocabulary", async () => {
       await client.writeDocument("meta-schema.json", `{
         "$id": "https://example.com/dialect/vscode",
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2084,7 +2128,7 @@ describe("Property completions", () => {
           "value": {
             "properties": {
               "name": { "type": "string", "doNotSuggest": true },
-              "age": { "type": "integer" }
+              "age": { "type": "integer", "suggestSortText": "10" }
             }
           }
         }
@@ -2097,7 +2141,7 @@ describe("Property completions", () => {
       }) as CompletionItem[];
 
       expect(completions).toMatchObject([
-        { label: "age" }
+        { label: "age", sortText: "10" }
       ]);
     });
 
