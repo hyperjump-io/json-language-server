@@ -2780,6 +2780,50 @@ describe("PropertyNames completions", () => {
     expect(result).toEqual([]);
   });
 
+  test("filters propertyNames enum with pattern", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["foo", "bar"], pattern: "^f" }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["foo"]);
+  });
+
+  test("filters propertyNames enum with minLength", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["foo", "b"], minLength: 2 }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["foo"]);
+  });
+
+  test("filters propertyNames using Unicode-aware maxLength", async () => {
+    const result = await requestNames({
+      propertyNames: { enum: ["😀", "ab"], maxLength: 1 }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["😀"]);
+  });
+
+  test("filters propertyNames against constraints from another allOf branch", async () => {
+    const result = await requestNames({
+      allOf: [
+        { propertyNames: { enum: ["foo", "bar"] } },
+        { propertyNames: { pattern: "^f" } }
+      ]
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["foo"]);
+  });
+
+  test("filters propertyNames through a referenced constraint", async () => {
+    const result = await requestNames({
+      $defs: { names: { enum: ["foo", "bar"], pattern: "^f" } },
+      propertyNames: { $ref: "#/properties/value/$defs/names" }
+    });
+
+    expect(result.map((item) => item.label)).toEqual(["foo"]);
+  });
+
   test("resolves propertyNames through a reference", async () => {
     const result = await requestNames({
       $defs: {

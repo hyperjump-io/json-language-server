@@ -1,4 +1,4 @@
-import { getKeyword } from "@hyperjump/json-schema/experimental";
+import { getKeyword, Validation } from "@hyperjump/json-schema/experimental";
 import * as Instance from "@hyperjump/json-schema/instance/experimental";
 import * as JsonPointer from "@hyperjump/json-pointer";
 import { JsonValueSet } from "./JsonValueSet.ts";
@@ -119,7 +119,8 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
     switch (keywordId) {
       case "https://json-schema.org/keyword/propertyNames": {
         if (Instance.typeOf(instance) === "object") {
-          const allowedNames = this.lazyCompletions(keywordValue as string, schemaContext);
+          const nameSchema = keywordValue as string;
+          const allowedNames = this.lazyCompletions(nameSchema, schemaContext);
           addCompletions(schemaContext.propertyNameCompletions!, instance.pointer, allowedNames);
 
           for (const [pointer, name] of this.incompleteChildren.get(instance.pointer) ?? []) {
@@ -127,9 +128,19 @@ export class LspEvaluationPlugin implements EvaluationPlugin<LspContext> {
               addCompletions(
                 schemaContext.completions!,
                 pointer,
-                lazy(() => allowedNames().hasValue(JSON.stringify(name))
-                  ? JsonValueSet.any()
-                  : new JsonValueSet())
+                lazy(() => {
+                  // The completion set approximates membership. Validate the
+                  // actual name against the compiled subschema, keeping its
+                  // dynamic scope but not recording hypothetical annotations.
+                  const nameContext: LspContext = {
+                    ast: context.ast,
+                    plugins: [...context.ast.plugins],
+                    dynamicAnchors: context.dynamicAnchors
+                  };
+                  return Validation.interpret(nameSchema, Instance.fromJs(name), nameContext)
+                    ? JsonValueSet.any()
+                    : new JsonValueSet();
+                })
               );
             }
           }
