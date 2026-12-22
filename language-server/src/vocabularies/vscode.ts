@@ -12,6 +12,13 @@ addKeyword({
 });
 
 addKeyword({
+  id: "https://microsoft.com/keyword/completionDetail",
+  compile: (schema) => Browser.value(schema),
+  interpret: () => true,
+  annotation: (value: unknown) => value
+});
+
+addKeyword({
   id: "https://microsoft.com/keyword/defaultSnippets",
   compile: (schema) => Browser.value(schema),
   interpret: () => true,
@@ -88,6 +95,7 @@ addKeyword({
 
 defineVocabulary("https://microsoft.com/vocab/vscode", {
   markdownDescription: "https://microsoft.com/keyword/markdownDescription",
+  completionDetail: "https://microsoft.com/keyword/completionDetail",
   defaultSnippets: "https://microsoft.com/keyword/defaultSnippets",
   deprecationMessage: "https://microsoft.com/keyword/deprecationMessage",
   markdownDeprecationMessage: "https://microsoft.com/keyword/markdownDeprecationMessage",
@@ -107,6 +115,7 @@ registerSchema({
   $dynamicAnchor: "meta",
   properties: {
     markdownDescription: { type: "string" },
+    completionDetail: { type: "string" },
     defaultSnippets: {
       type: "array",
       items: {
