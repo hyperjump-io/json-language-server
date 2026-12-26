@@ -1745,6 +1745,352 @@ _hyperjump-json-language-server_`
       });
     });
   });
+
+  describe("default and examples", () => {
+    const hoverMarkdown = (value: string) => ({
+      contents: {
+        kind: "markdown",
+        value: `${value}\n\n---\n\n_hyperjump-json-language-server_`
+      }
+    });
+
+    test("shows the default after the title and description", async () => {
+      const result = await hover({
+        properties: {
+          name: { title: "Name", description: "A name.", default: "Alice" }
+        }
+      }, `  "name": "Bob"`, { line: 2, character: 12 });
+
+      expect(result).toEqual(hoverMarkdown(`**Name**
+
+A name\\.
+
+**Default:** \`"Alice"\``));
+    });
+
+    test("shows the default of a property with no title or description", async () => {
+      const result = await hover({
+        properties: {
+          retries: { type: "number", default: 3 }
+        }
+      }, `  "retries": 5`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`3\``));
+    });
+
+    test("shows a default of null", async () => {
+      const result = await hover({
+        properties: {
+          parent: { default: null }
+        }
+      }, `  "parent": "x"`, { line: 2, character: 14 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`null\``));
+    });
+
+    test("shows a default of false", async () => {
+      const result = await hover({
+        properties: {
+          enabled: { default: false }
+        }
+      }, `  "enabled": true`, { line: 2, character: 14 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`false\``));
+    });
+
+    test("shows a default of 0", async () => {
+      const result = await hover({
+        properties: {
+          count: { default: 0 }
+        }
+      }, `  "count": 1`, { line: 2, character: 11 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`0\``));
+    });
+
+    test("shows a default of an empty string", async () => {
+      const result = await hover({
+        properties: {
+          label: { default: "" }
+        }
+      }, `  "label": "x"`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`""\``));
+    });
+
+    test("shows a default object as formatted JSON", async () => {
+      const result = await hover({
+        properties: {
+          options: { default: { verbose: false, tags: ["a"] } }
+        }
+      }, `  "options": {}`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:**
+
+\`\`\`json
+{
+  "verbose": false,
+  "tags": [
+    "a"
+  ]
+}
+\`\`\``));
+    });
+
+    test("shows a default array as formatted JSON", async () => {
+      const result = await hover({
+        properties: {
+          tags: { default: ["a", "b"] }
+        }
+      }, `  "tags": []`, { line: 2, character: 11 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:**
+
+\`\`\`json
+[
+  "a",
+  "b"
+]
+\`\`\``));
+    });
+
+    test("shows a single example on the same line as its label", async () => {
+      const result = await hover({
+        properties: {
+          color: { examples: ["red"] }
+        }
+      }, `  "color": "blue"`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Examples:** \`"red"\``));
+    });
+
+    test("shows each scalar example as a list item", async () => {
+      const result = await hover({
+        properties: {
+          color: { description: "A color.", examples: ["red", "#00ff00"] }
+        }
+      }, `  "color": "blue"`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`A color\\.
+
+**Examples:**
+
+- \`"red"\`
+- \`"#00ff00"\``));
+    });
+
+    test("shows structured examples as formatted JSON", async () => {
+      const result = await hover({
+        properties: {
+          point: { examples: [{ x: 1 }, { x: 2, y: 3 }] }
+        }
+      }, `  "point": {}`, { line: 2, character: 12 });
+
+      expect(result).toEqual(hoverMarkdown(`**Examples:**
+
+\`\`\`json
+{
+  "x": 1
+}
+\`\`\`
+
+\`\`\`json
+{
+  "x": 2,
+  "y": 3
+}
+\`\`\``));
+    });
+
+    test("shows mixed examples with inline code and JSON blocks", async () => {
+      const result = await hover({
+        properties: {
+          value: { examples: ["a", { n: 1 }] }
+        }
+      }, `  "value": "b"`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Examples:**
+
+\`"a"\`
+
+\`\`\`json
+{
+  "n": 1
+}
+\`\`\``));
+    });
+
+    test("shows examples that include false, 0, null, and an empty string", async () => {
+      const result = await hover({
+        properties: {
+          value: { examples: [false, 0, null, ""] }
+        }
+      }, `  "value": true`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Examples:**
+
+- \`false\`
+- \`0\`
+- \`null\`
+- \`""\``));
+    });
+
+    test("shows the default before the examples", async () => {
+      const result = await hover({
+        properties: {
+          port: { examples: [80, 443], default: 8080 }
+        }
+      }, `  "port": 1`, { line: 2, character: 10 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`8080\`
+
+**Examples:**
+
+- \`80\`
+- \`443\``));
+    });
+
+    test("shows title, description, default, and examples together", async () => {
+      const result = await hover({
+        properties: {
+          port: {
+            title: "Port",
+            description: "The port to listen on.",
+            default: 8080,
+            examples: [80, 443]
+          }
+        }
+      }, `  "port": 1`, { line: 2, character: 10 });
+
+      expect(result).toEqual(hoverMarkdown(`**Port**
+
+The port to listen on\\.
+
+**Default:** \`8080\`
+
+**Examples:**
+
+- \`80\`
+- \`443\``));
+    });
+
+    test("doesn't show empty examples", async () => {
+      const result = await hover({
+        properties: {
+          foo: { title: "Foo", examples: [] }
+        }
+      }, `  "foo": 42`, { line: 2, character: 10 });
+
+      expect(result).toEqual(hoverTitles("Foo"));
+    });
+
+    test("shows the default and examples from a $ref'd schema with the ones from its sibling", async () => {
+      const result = await hover({
+        properties: {
+          name: { $ref: "#/$defs/name", default: "Bob" }
+        },
+        $defs: {
+          name: { title: "Name", examples: ["Alice"] }
+        }
+      }, `  "name": "x"`, { line: 2, character: 12 });
+
+      expect(result).toEqual(hoverMarkdown(`**Name**
+
+**Examples:** \`"Alice"\`
+
+**Default:** \`"Bob"\``));
+    });
+
+    test("hovering a property key shows its default", async () => {
+      const result = await hover({
+        properties: {
+          foo: { title: "Foo", default: true }
+        }
+      }, `  "foo": false`, { line: 2, character: 4 });
+
+      expect(result).toEqual(hoverMarkdown(`**Foo**
+
+**Default:** \`true\``));
+    });
+
+    test("keeps a longer inline fence when the JSON has backticks in it", async () => {
+      const result = await hover({
+        properties: {
+          snippet: { default: "`code`" }
+        }
+      }, `  "snippet": ""`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown("**Default:** ``\"`code`\"``"));
+    });
+
+    test("keeps a plain fence when a JSON string contains a code fence", async () => {
+      const result = await hover({
+        properties: {
+          snippet: { default: "```js```" }
+        }
+      }, `  "snippet": ""`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown("**Default:** ````\"```js```\"````"));
+    });
+
+    test("shows examples in a draft-04 schema", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", JSON.stringify({
+        $schema: "http://json-schema.org/draft-04/schema#",
+        properties: {
+          name: { examples: ["Alice"] }
+        }
+      }));
+      await client.writeDocument("instance.json", `{\n  "$schema": "${fixtureSchemaUri}",\n  "name": "x"\n}`);
+      const uri = await client.openDocument("instance.json");
+
+      const result = await client.sendRequest(HoverRequest.type, {
+        textDocument: { uri },
+        position: { line: 2, character: 12 }
+      });
+
+      expect(result).toEqual(hoverMarkdown(`**Examples:** \`"Alice"\``));
+    });
+
+    test("doesn't show draft-04 examples that aren't an array", async () => {
+      fixtureSchemaUri = await client.writeDocument("schema.json", JSON.stringify({
+        $schema: "http://json-schema.org/draft-04/schema#",
+        properties: {
+          name: { title: "Name", examples: "Alice" }
+        }
+      }));
+      await client.writeDocument("instance.json", `{\n  "$schema": "${fixtureSchemaUri}",\n  "name": "x"\n}`);
+      const uri = await client.openDocument("instance.json");
+
+      const result = await client.sendRequest(HoverRequest.type, {
+        textDocument: { uri },
+        position: { line: 2, character: 12 }
+      });
+
+      expect(result).toEqual(hoverTitles("Name"));
+    });
+
+    test("shows an enum description after the default and examples", async () => {
+      const result = await hover({
+        properties: {
+          level: {
+            enum: ["debug", "info"],
+            enumDescriptions: ["Log everything", "Log informational messages"],
+            default: "info",
+            examples: ["debug", "info"]
+          }
+        }
+      }, `  "level": "info"`, { line: 2, character: 13 });
+
+      expect(result).toEqual(hoverMarkdown(`**Default:** \`"info"\`
+
+**Examples:**
+
+- \`"debug"\`
+- \`"info"\`
+
+Log informational messages`));
+    });
+  });
 });
 
 describe("Hover for clients that don't support markdown", () => {
@@ -1808,5 +2154,115 @@ describe("Hover for clients that don't support markdown", () => {
     expect(result).toEqual({
       contents: { kind: MarkupKind.PlainText, value: "The *x*\n\n---\n\nhyperjump-json-language-server" }
     });
+  });
+
+  const hoverPlain = (value: string) => ({
+    contents: { kind: MarkupKind.PlainText, value: `${value}\n\n---\n\nhyperjump-json-language-server` }
+  });
+
+  test("shows a scalar default as plain text", async () => {
+    const result = await hover({ title: "Name", description: "A name.", default: "Alice" }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Name
+
+A name.
+
+Default: "Alice"`));
+  });
+
+  test("shows a default of false, 0, null, and an empty string as plain text", async () => {
+    expect(await hover({ default: false }, { line: 2, character: 11 })).toEqual(hoverPlain("Default: false"));
+    expect(await hover({ default: 0 }, { line: 2, character: 11 })).toEqual(hoverPlain("Default: 0"));
+    expect(await hover({ default: null }, { line: 2, character: 11 })).toEqual(hoverPlain("Default: null"));
+    expect(await hover({ default: "" }, { line: 2, character: 11 })).toEqual(hoverPlain(`Default: ""`));
+  });
+
+  test("shows a default object as formatted JSON without a code fence", async () => {
+    const result = await hover({ default: { verbose: false, tags: ["a"] } }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Default:
+{
+  "verbose": false,
+  "tags": [
+    "a"
+  ]
+}`));
+  });
+
+  test("shows scalar examples as indented plain text", async () => {
+    const result = await hover({ examples: ["red", "#00ff00"] }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Examples:
+  "red"
+  "#00ff00"`));
+  });
+
+  test("shows a single example on the same line as its label", async () => {
+    const result = await hover({ examples: ["red"] }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Examples: "red"`));
+  });
+
+  test("shows structured examples as formatted JSON without a code fence", async () => {
+    const result = await hover({ examples: [{ x: 1 }, { x: 2 }] }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Examples:
+{
+  "x": 1
+}
+
+{
+  "x": 2
+}`));
+  });
+
+  test("shows title, description, default, and examples together as plain text", async () => {
+    const result = await hover({
+      title: "Port",
+      description: "The *port*.",
+      default: 8080,
+      examples: [80, 443]
+    }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Port
+
+The *port*.
+
+Default: 8080
+
+Examples:
+  80
+  443`));
+  });
+
+  test("doesn't show empty examples as plain text", async () => {
+    const result = await hover({ title: "Name", examples: [] });
+
+    expect(result).toEqual(hoverPlain("Name"));
+  });
+
+  test("plain text hover has no markdown syntax", async () => {
+    const result = await hover({
+      title: "Name",
+      description: "A name.",
+      default: { ok: true },
+      examples: ["a", { n: 1 }]
+    }, { line: 2, character: 11 });
+
+    expect(result).toEqual(hoverPlain(`Name
+
+A name.
+
+Default:
+{
+  "ok": true
+}
+
+Examples:
+"a"
+
+{
+  "n": 1
+}`));
   });
 });
