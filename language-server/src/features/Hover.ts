@@ -1,7 +1,7 @@
 import { MarkupKind } from "vscode-languageserver";
 import { JsonDocuments } from "../services/JsonDocuments.ts";
 import { LspEvaluationPlugin } from "../evaluation/LspEvaluationPlugin.ts";
-import { describeAnnotations, describeEnumValue, joinDocumentation, supportsMarkdown } from "./annotation-documentation.ts";
+import { describeAnnotations, describeEnumValue, describeValues, joinDocumentation, supportsMarkdown } from "./annotation-documentation.ts";
 
 import type { Server } from "../services/Server.ts";
 import type { ServerCapabilities } from "vscode-languageserver";
@@ -44,7 +44,12 @@ export class Hover {
           ? plugin.getDescriptiveAnnotations(pointer)
           : [...plugin.getDescriptiveAnnotations(pointer), ...plugin.getValueAnnotations(pointer)];
 
-        const documentation = describeAnnotations(annotations, this.supportsMarkdown);
+        // Each schema's default and examples follow its own title and
+        // description, so the hover still reads in schema order.
+        const documentation = annotations.flatMap((annotation) => [
+          ...describeAnnotations([annotation], this.supportsMarkdown),
+          ...describeValues(annotation, this.supportsMarkdown)
+        ]);
 
         // A value is also described by the enum descriptions it matches. The
         // node of a property, which the cursor is on between its key and
