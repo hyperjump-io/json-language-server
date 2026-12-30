@@ -183,6 +183,46 @@ describe("CodeActions", () => {
       expect(fixes).toEqual({ "Add missing property 'bar'": `{ "$schema": "SCHEMA", "foo": 1, "bar": "" }` });
     });
 
+    test("more than one missing property can be added one at a time or all at once", async () => {
+      const fixes = await getFixes({
+        required: ["foo", "bar"],
+        properties: { foo: { type: "string" }, bar: { type: "array" } }
+      }, `{ "$schema": "SCHEMA"| }`);
+
+      expect(fixes).toEqual({
+        "Add missing property 'foo'": `{ "$schema": "SCHEMA", "foo": "" }`,
+        "Add missing property 'bar'": `{ "$schema": "SCHEMA", "bar": [] }`,
+        "Add all missing properties": `{ "$schema": "SCHEMA", "foo": "", "bar": [] }`
+      });
+    });
+
+    test("an error can combine the missing properties of more than one schema", async () => {
+      const { codeActions, diagnostics } = await getCodeActions({
+        allOf: [{ required: ["foo"] }, { required: ["bar"] }]
+      }, `{ "$schema": "SCHEMA"| }`);
+
+      expect(diagnostics).toHaveLength(1);
+      expect(codeActions.map(({ title }) => title)).toEqual([
+        "Add missing property 'foo'",
+        "Add missing property 'bar'",
+        "Add all missing properties"
+      ]);
+    });
+
+    test("a property that's missing for more than one reason is only offered once", async () => {
+      const { codeActions, diagnostics } = await getCodeActions({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        dependencies: { foo: ["bar"], $schema: { required: ["bar", "baz"] } }
+      }, `{ "$schema": "SCHEMA", "foo": 1| }`);
+
+      expect(diagnostics).toHaveLength(2);
+      expect(codeActions.map(({ title, diagnostics }) => [title, diagnostics])).toEqual([
+        ["Add missing property 'bar'", diagnostics],
+        ["Add missing property 'baz'", diagnostics],
+        ["Add all missing properties", diagnostics]
+      ]);
+    });
+
     test("properties that only an anyOf alternative requires aren't offered", async () => {
       const fixes = await getFixes({ anyOf: [{ required: ["foo"] }, { required: ["bar"] }] }, `{ "$schema": "SCHEMA"| }`);
 
@@ -266,6 +306,15 @@ describe("CodeActions", () => {
         `{\n\t"$schema": "SCHEMA",\n\t"value": {\n\t\t"b": {\n\t\t\t"c": 1|\n\t\t}\n\t}\n}`,
         `{\n\t"$schema": "SCHEMA",\n\t"value": {\n\t\t"b": {\n\t\t\t"c": 1\n\t\t},\n\t\t"a": 0\n\t}\n}`
       );
+    });
+
+    test("all missing properties go on their own lines", async () => {
+      const fixes = await getFixes({
+        required: ["b", "c"],
+        properties: { b: { type: "integer" }, c: { type: "integer" } }
+      }, `{\n  "$schema": "SCHEMA"|\n}`);
+
+      expect(fixes["Add all missing properties"]).toEqual(`{\n  "$schema": "SCHEMA",\n  "b": 0,\n  "c": 0\n}`);
     });
 
     test("line endings are preserved", async () => {

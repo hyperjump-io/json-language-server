@@ -79,7 +79,7 @@ export class CodeActions {
     // object a fix is for. An object can have more than one error.
     const objectNode = fixableErrors.reduce((a, b) => b.node.length < a.node.length ? b : a).node;
     const objectErrors = fixableErrors.filter(({ node }) => node === objectNode);
-    const missingProperties = new Set(objectErrors.flatMap(({ missingProperties }) => missingProperties));
+    const missingProperties = [...new Set(objectErrors.flatMap(({ missingProperties }) => missingProperties))];
     const diagnostics = context.diagnostics.filter(({ range, message }) => {
       return jsonDocument.offsetAt(range.start) === objectNode.offset && objectErrors.some((error) => error.message === message);
     });
@@ -87,19 +87,25 @@ export class CodeActions {
     const plugin = LspEvaluationPlugin.from(result);
     const pointer = jsonDocument.getPointerForNode(objectNode);
 
-    return [...missingProperties].map((propertyName) => {
-      const value = emptyValue(plugin, JsonPointer.append(propertyName, pointer));
+    const addPropertiesFix = (title: string, propertyNames: string[]): CodeAction => {
+      const properties = propertyNames.map((propertyName) => {
+        return `${JSON.stringify(propertyName)}: ${emptyValue(plugin, JsonPointer.append(propertyName, pointer))}`;
+      });
+
       return {
-        title: `Add missing property '${propertyName}'`,
+        title,
         kind: CodeActionKind.QuickFix,
         diagnostics,
-        edit: {
-          changes: {
-            [jsonDocument.uri]: addProperties(jsonDocument, objectNode, [`${JSON.stringify(propertyName)}: ${value}`])
-          }
-        }
+        edit: { changes: { [jsonDocument.uri]: addProperties(jsonDocument, objectNode, properties) } }
       };
-    });
+    };
+
+    const fixes = missingProperties.map((propertyName) => addPropertiesFix(`Add missing property '${propertyName}'`, [propertyName]));
+    if (missingProperties.length > 1) {
+      fixes.push(addPropertiesFix("Add all missing properties", missingProperties));
+    }
+
+    return fixes;
   }
 }
 
