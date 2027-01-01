@@ -68,13 +68,13 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           command: { title: "Suggest", command: "editor.action.triggerSuggest" }
         };
 
-        // Only use a single unconditional sort annotation. Leave precedence
-        // between multiple annotations unspecified.
-        const sortTexts = annotations
+        // Use the sort key only if every annotation that has one agrees. VS Code
+        // uses the first one it finds, but the order of schemas shouldn't matter.
+        const sortTexts = new Set(annotations
           .map((annotation) => annotation.suggestSortText())
-          .filter((sortText) => sortText !== undefined);
-        if (sortTexts.length === 1) {
-          completionItem.sortText = sortTexts[0];
+          .filter((sortText) => sortText !== undefined));
+        if (sortTexts.size === 1) {
+          [completionItem.sortText] = sortTexts;
         }
 
         // A property is deprecated only by the annotations that apply no matter

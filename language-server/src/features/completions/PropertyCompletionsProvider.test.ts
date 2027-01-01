@@ -1984,6 +1984,54 @@ describe("Property completions", () => {
     expect(completions[5]).not.toHaveProperty("sortText");
   });
 
+  test("uses sort keys from anyOf alternatives when annotated alternatives agree", async () => {
+    fixtureSchemaUri = await client.writeDocument("schema.json", `{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "properties": {
+                "bothSame": { "suggestSortText": "10" },
+                "firstOnly": { "suggestSortText": "10" },
+                "secondOnly": {},
+                "different": { "suggestSortText": "10" }
+              }
+            },
+            {
+              "properties": {
+                "bothSame": { "suggestSortText": "10" },
+                "firstOnly": {},
+                "secondOnly": { "suggestSortText": "10" },
+                "different": { "suggestSortText": "20" }
+              }
+            }
+          ]
+        }
+      }
+    }`);
+    await client.writeDocument("instance.json", `{
+      "$schema": "${fixtureSchemaUri}",
+      "value": {
+        ""
+      }
+    }`);
+
+    const uri = await client.openDocument("instance.json");
+    const completions = await client.sendRequest(CompletionRequest.type, {
+      textDocument: { uri },
+      position: { line: 3, character: 9 }
+    }) as CompletionItem[];
+
+    expect(completions).toMatchObject([
+      { label: "bothSame", sortText: "10" },
+      { label: "firstOnly", sortText: "10" },
+      { label: "secondOnly", sortText: "10" },
+      { label: "different" }
+    ]);
+    expect(completions[3]).not.toHaveProperty("sortText");
+  });
+
   describe("doNotSuggest", () => {
     beforeEach(async () => {
       fixtureSchemaUri = await client.writeDocument("schema.json", `{
