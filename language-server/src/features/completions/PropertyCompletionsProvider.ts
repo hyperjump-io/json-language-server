@@ -68,6 +68,15 @@ export class PropertyCompletionsProvider implements CompletionsProvider {
           command: { title: "Suggest", command: "editor.action.triggerSuggest" }
         };
 
+        // Use the sort key only if every annotation that has one agrees. VS Code
+        // uses the first one it finds, but the order of schemas shouldn't matter.
+        const sortTexts = new Set(annotations
+          .map((annotation) => annotation.suggestSortText())
+          .filter((sortText) => sortText !== undefined));
+        if (sortTexts.size === 1) {
+          [completionItem.sortText] = sortTexts;
+        }
+
         // A property is deprecated only by the annotations that apply no matter
         // what its value is. It's also described by the ones that only apply if
         // a parent's alternative does.

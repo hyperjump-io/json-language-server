@@ -45,6 +45,13 @@ addKeyword({
 });
 
 addKeyword({
+  id: "https://microsoft.com/keyword/suggestSortText",
+  compile: (schema) => Browser.value(schema),
+  interpret: () => true,
+  annotation: (value: unknown) => value
+});
+
+addKeyword({
   id: "https://microsoft.com/keyword/doNotSuggest",
   compile: (schema) => Browser.value(schema),
   interpret: () => true,
@@ -93,6 +100,7 @@ defineVocabulary("https://microsoft.com/vocab/vscode", {
   markdownDeprecationMessage: "https://microsoft.com/keyword/markdownDeprecationMessage",
   errorMessage: "https://microsoft.com/keyword/errorMessage",
   patternErrorMessage: "https://microsoft.com/keyword/patternErrorMessage",
+  suggestSortText: "https://microsoft.com/keyword/suggestSortText",
   doNotSuggest: "https://microsoft.com/keyword/doNotSuggest",
   allowComments: "https://microsoft.com/keyword/allowComments",
   allowTrailingCommas: "https://microsoft.com/keyword/allowTrailingCommas",
@@ -124,6 +132,7 @@ registerSchema({
     markdownDeprecationMessage: { type: "string" },
     errorMessage: { type: "string" },
     patternErrorMessage: { type: "string" },
+    suggestSortText: { type: "string" },
     doNotSuggest: { type: "boolean" },
     allowComments: { type: "boolean" },
     allowTrailingCommas: { type: "boolean" },
