@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  CodeActionKind,
   ConfigurationRequest,
   DiagnosticTag,
   DidChangeConfigurationNotification,
@@ -190,6 +191,13 @@ export class TestClient {
           publishDiagnostics: {
             tagSupport: {
               valueSet: [DiagnosticTag.Unnecessary, DiagnosticTag.Deprecated]
+            }
+          },
+          codeAction: {
+            codeActionLiteralSupport: {
+              codeActionKind: {
+                valueSet: [CodeActionKind.QuickFix]
+              }
             }
           },
           hover: {

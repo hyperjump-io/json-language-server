@@ -11,6 +11,7 @@ import { DeprecatedDiagnosticsProvider } from "./features/diagnostics/Deprecated
 import { JsoncDiagnosticsProvider } from "./features/diagnostics/JsoncDiagnosticsProvider.ts";
 import { Formatting } from "./features/Formatting.ts";
 import { Hover } from "./features/Hover.ts";
+import { CodeActions } from "./features/CodeActions.ts";
 import { Completions } from "./features/completions/Completions.ts";
 import { PropertyCompletionsProvider } from "./features/completions/PropertyCompletionsProvider.ts";
 import { ValueCompletionsProvider } from "./features/completions/ValueCompletionsProvider.ts";
@@ -64,6 +65,7 @@ export const buildServer = (connection: Connection, options: BuildServerOptions 
   new SelectionRanges(server, jsonDocuments);
   new DocumentLinks(server, jsonDocuments, workspace, registry);
   new DocumentColors(server, jsonDocuments, jsonSchema);
+  new CodeActions(server, jsonDocuments, jsonSchema);
 
   return server;
 };
