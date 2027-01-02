@@ -125,16 +125,17 @@ const getCompletionContext = (jsonDocument: JsonDocument, position: Position, su
 // of the deciding ones deprecate it, and its documentation leads with the
 // deprecation messages of all of them followed by their titles and
 // descriptions, and then any other documentation it's given. The deciding
-// annotations are a subset of the annotations.
-export const describeCompletion = (completionItem: CompletionItem, annotations: Annotation[], supportsMarkdown: boolean, deciding = annotations, otherDocumentation: MarkupContent[] = []) => {
-  const isDeprecated = deciding.some((annotation) => annotation.deprecated());
+// annotations are a subset of the annotations. Other deprecated annotations
+// supply deprecation messages for suggestions described elsewhere.
+export const describeCompletion = (completionItem: CompletionItem, annotations: Annotation[], supportsMarkdown: boolean, deciding = annotations, otherDocumentation: MarkupContent[] = [], otherDeprecatedAnnotations: Annotation[] = []) => {
+  const isDeprecated = otherDeprecatedAnnotations.length > 0 || deciding.some((annotation) => annotation.deprecated());
   const deprecated = isDeprecated ? annotations.filter((annotation) => annotation.deprecated()) : [];
   if (isDeprecated) {
     completionItem.tags = [CompletionItemTag.Deprecated];
   }
 
   const documentation = joinDocumentation([
-    ...deprecationMessages(deprecated, supportsMarkdown),
+    ...deprecationMessages([...deprecated, ...otherDeprecatedAnnotations], supportsMarkdown),
     ...describeAnnotations(annotations, supportsMarkdown),
     ...otherDocumentation
   ]);
